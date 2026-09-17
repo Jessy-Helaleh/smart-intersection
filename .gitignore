@@ -1,0 +1,56 @@
+# ── Raw / large data (keep out of Git history — see data/README for where it actually lives) ──
+data/raw_photos/
+data/urbansound8k/
+*.wav
+!data/labeled/*.wav        # keep a small labeled sample if you want one tracked
+ 
+# ── Python (Role A: AI/ML) ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+venv/
+.venv/
+env/
+*.tflite
+*.onnx
+!models/final/*.tflite     # keep the final exported model(s) tracked
+ 
+# ── Ada / Alire / GNAT / GNATprove (Role B) ──
+alire/
+.alire/
+obj/
+bin/
+*.ali
+*.o
+gnatprove/
+ 
+# ── STM32CubeIDE / Eclipse project build output (Role B) ──
+Debug/
+Release/
+.metadata/
+*.launch
+*.elf
+*.bin
+*.hex
+*.map
+ 
+# ── General build artifacts (Role C / shared) ──
+build/
+*.obj
+*.exe
+*.out
+ 
+# ── SUMO simulation output ──
+*.xml.gz
+sumo_output/
+ 
+# ── Editor / OS junk ──
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+ 
+# ── Secrets (if you ever add API keys, e.g. for Colab) ──
+.env
