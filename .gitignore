@@ -1,4 +1,5 @@
 # ── Raw / large data (keep out of Git history — see data/README for where it actually lives) ──
+ai/data/
 data/raw_photos/
 data/urbansound8k/
 *.wav
