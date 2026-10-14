@@ -1,9 +1,12 @@
-# ── Raw / large data (keep out of Git history — see data/README for where it actually lives) ──
-data/raw_photos/
-data/urbansound8k/
+# ── Raw / large data (keep out of Git history) ──
+# The UrbanSound8K dataset stays local: download it from the official site
+ai/data/*
+*.tar.gz
 *.wav
-!data/labeled/*.wav        # keep a small labeled sample if you want one tracked
- 
+# Exception: a small labeled sample can be tracked if needed
+!ai/data/labeled/
+!ai/data/labeled/*.wav
+
 # ── Python (Role A: AI/ML) ──
 __pycache__/
 *.py[cod]
@@ -14,8 +17,10 @@ venv/
 env/
 *.tflite
 *.onnx
-!models/final/*.tflite     # keep the final exported model(s) tracked
- 
+# Exception: keep the final exported model(s) tracked
+!ai/models/final/*.tflite
+!ai/models/final/*.onnx
+
 # ── Ada / Alire / GNAT / GNATprove (Role B) ──
 alire/
 .alire/
@@ -24,7 +29,7 @@ bin/
 *.ali
 *.o
 gnatprove/
- 
+
 # ── STM32CubeIDE / Eclipse project build output (Role B) ──
 Debug/
 Release/
@@ -34,23 +39,24 @@ Release/
 *.bin
 *.hex
 *.map
- 
+
 # ── General build artifacts (Role C / shared) ──
 build/
 *.obj
 *.exe
 *.out
- 
+
 # ── SUMO simulation output ──
 *.xml.gz
 sumo_output/
- 
+sim/tripinfo_*.xml
+
 # ── Editor / OS junk ──
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 desktop.ini
- 
+
 # ── Secrets (if you ever add API keys, e.g. for Colab) ──
 .env
