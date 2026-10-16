@@ -10,7 +10,7 @@ Every dated decision the project plan calls for, plus any other team decision wo
 **Why:** the reason / context
 **Made by:** who was involved
 ```
-## 2026-10-14 — Rôle A
+## 2026-10-14 , Rôle A
 
 - **Simulation** : carrefour à 4 approches dans SUMO, 2 voies par sens, demande plus forte sur l'axe N-S. Référence cycle fixe 90 s : attente moyenne 14,9 s, file moyenne 6,2 véhicules (5 graines).
 - **Jeu de données sirène** : UrbanSound8K, tâche binaire sirène / reste (929 sirènes sur 8 732 clips).
