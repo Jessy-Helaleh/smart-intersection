@@ -12,6 +12,6 @@
   ],
   "normalization": "x = (logmel_db - mean(logmel_db)) / norm_std",
   "norm_std": 13.862918853759766,
-  "threshold": 0.9099999999999999,
+  "threshold": 0.92,
   "output": "logit -> sigmoid = P(sir\u00e8ne)"
 }
