@@ -10,6 +10,17 @@ Every dated decision the project plan calls for, plus any other team decision wo
 **Why:** the reason / context
 **Made by:** who was involved
 ```
+## 2026-10-14 — Rôle A
+
+- **Simulation** : carrefour à 4 approches dans SUMO, 2 voies par sens, demande plus forte sur l'axe N-S. Référence cycle fixe 90 s : attente moyenne 14,9 s, file moyenne 6,2 véhicules (5 graines).
+- **Jeu de données sirène** : UrbanSound8K, tâche binaire sirène / reste (929 sirènes sur 8 732 clips).
+- **Évaluation** : les 10 plis officiels, sans mélange entre plis (sinon des extraits d'un même enregistrement fuient entre entraînement et test).
+- **Modèle** : petit CNN (~25 k paramètres) sur spectrogrammes log-mel 64 bandes, 4 s à 16 kHz, pour rester exécutable sur le Pi.
+- **Seuil** : choisi sur la validation pour privilégier le rappel, rater une ambulance coûte plus cher qu'une fausse alerte, que la détection des gyrophares filtrera ensuite.
+- **Format d'export** : ONNX (inférence prévue via ONNX Runtime ou TFLite de qnx-ports). Repli Python : décision à prendre si le portage échoue.
+- Premier résultat (pli 10) : AUC 0,89, rappel 0,40, précision 0,70,  à confirmer sur les 10 plis.
+
+----
 
 ### Sept 18 — Role assignment
 **Decision:** Jessy Helaleh → Role A, 
