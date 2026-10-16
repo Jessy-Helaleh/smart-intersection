@@ -1,4 +1,5 @@
 # ── Raw / large data (keep out of Git history) ──
+ai/siren/features.npz
 # The UrbanSound8K dataset stays local: download it from the official site
 ai/data/*
 *.tar.gz
