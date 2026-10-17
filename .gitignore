@@ -61,3 +61,6 @@ desktop.ini
 
 # ── Secrets (if you ever add API keys, e.g. for Colab) ──
 .env
+
+
+!ai/models/siren_cnn.onnx

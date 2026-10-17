@@ -1,13 +1,8 @@
-## Rôle A — Mise en route (Mac)
+Carrefour Intelligent sous Assurance à l'Exécution
+Smart Intersection with Runtime Safety Assurance
 
-### Simulation SUMO
-- Installer SUMO 1.28 avec le paquet .pkg officiel (https://sumo.dlr.de/Download) — pip et Homebrew ne fonctionnent pas sur Mac M1 / macOS 13.
-- `cd sim && netconvert --node-files intersection.nod.xml --edge-files intersection.edg.xml --tls.cycle.time 90 --no-turnarounds true -o intersection.net.xml`
-- `python baseline.py` → référence cycle fixe dans `baseline.csv`
+CSI 4900 — Honours Research Project, Fall 2026 School of Electrical Engineering and Computer Science, University of Ottawa
 
-### Classificateur de sirène
-- Télécharger UrbanSound8K et l'extraire dans `ai/data/UrbanSound8K/` (non versionné, ~6 Go)
-- `pip install -r ai/siren/requirements.txt`
-- `python ai/siren/features.py` → spectrogrammes log-mel (`features.npz`, non versionné)
-- `python ai/siren/train.py --quick` (pli 10) ou `python ai/siren/train.py --target-recall 0.8` (10 plis)
-- `python ai/siren/export_onnx.py` → `ai/models/siren_cnn.onnx`
+An AI running on a Raspberry Pi 4 under QNX watches a model intersection by camera and microphone, counts vehicles and pedestrians, detects emergency vehicles, and proposes traffic light phases. Every command it produces is checked by a conflict monitor written in SPARK and mathematically proven correct with GNATprove, running on a Nucleo-H563ZI under FreeRTOS guaranteeing the intersection can never display an unsafe combination of lights, even if the AI is wrong, misbehaving, or under attack.
+
+Research question: Can a formally proven conflict monitor guarantee the safety of an AI-regulated intersection, including under emergency preemption, without losing the throughput gains the AI provides?
