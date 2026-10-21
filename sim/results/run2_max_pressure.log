@@ -1,0 +1,20 @@
+ Retrying in 1 seconds
+ Retrying in 1 seconds
+ Retrying in 1 seconds
+ Retrying in 1 seconds
+ Retrying in 1 seconds
+{'seed': 1, 'vehicles': 1600, 'avg_wait_s': 5.97, 'avg_queue_veh': 2.59, 'max_queue_veh': 10, 'phase_switches': 200}
+{'seed': 2, 'vehicles': 1600, 'avg_wait_s': 5.79, 'avg_queue_veh': 2.55, 'max_queue_veh': 11, 'phase_switches': 200}
+{'seed': 3, 'vehicles': 1600, 'avg_wait_s': 6.01, 'avg_queue_veh': 2.6, 'max_queue_veh': 11, 'phase_switches': 202}
+{'seed': 4, 'vehicles': 1600, 'avg_wait_s': 5.94, 'avg_queue_veh': 2.6, 'max_queue_veh': 11, 'phase_switches': 200}
+{'seed': 5, 'vehicles': 1600, 'avg_wait_s': 5.73, 'avg_queue_veh': 2.52, 'max_queue_veh': 9, 'phase_switches': 200}
+
+=== Pression maximale (vert 10-60 s, jaune 3 s, tout-rouge 2 s), moyenne sur 5 graines ===
+avg_wait_s: 5.89
+avg_queue_veh: 2.57
+max_queue_veh: 10.40
+
+=== Comparaison avec le cycle fixe (baseline.csv) ===
+avg_wait_s: cycle fixe 14.91 -> pression max 5.89 (-60.5 %)
+avg_queue_veh: cycle fixe 6.18 -> pression max 2.57 (-58.4 %)
+max_queue_veh: cycle fixe 16.00 -> pression max 10.40 (-35.0 %)
