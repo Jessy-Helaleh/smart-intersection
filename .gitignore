@@ -64,3 +64,5 @@ desktop.ini
 
 
 !ai/models/siren_cnn.onnx
+
+echo "vision/raw_photos/" >> .gitignore
