@@ -117,12 +117,27 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+      /* USER CODE END WHILE */
 
-    /* USER CODE END WHILE */
-	  BSP_LED_Toggle(LED_GREEN);
-	  HAL_Delay(1000);
-    /* USER CODE BEGIN 3 */
+      // RED light - 5 seconds
+      BSP_LED_On(LED_RED);
+      HAL_Delay(5000);
+      BSP_LED_Off(LED_RED);
+
+      // GREEN light - 5 seconds
+      BSP_LED_On(LED_GREEN);
+      HAL_Delay(5000);
+      BSP_LED_Off(LED_GREEN);
+
+      // BLUE light - 2 seconds
+      // Temporarily represents YELLOW
+      BSP_LED_On(LED_BLUE);
+      HAL_Delay(2000);
+      BSP_LED_Off(LED_BLUE);
+
+      /* USER CODE BEGIN 3 */
   }
+  /* USER CODE END 3 */
   /* USER CODE END 3 */
 }
 
