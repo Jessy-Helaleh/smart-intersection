@@ -24,7 +24,7 @@ Plan, section 7.2 : apprentissage par transfert à partir d'un détecteur léger
 - Script : `vision/train.py` ; dossier : `vision/runs/run1_cars/`.
 - Modèle de départ : `yolov8n.pt` (pré-entraîné sur COCO), 50 époques max, image 640, lot 8, arrêt anticipé après 20 époques sans progrès.
 - Entraînement sur le Mac M1 (processeur).
-- Code : commit `<à compléter>`
+- Code : commit `adb7b74`
 
 | Mesure (validation, 17 photos, 126 voitures) | Valeur |
 |---|---|
