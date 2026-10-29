@@ -1,0 +1,7 @@
+path: /Users/jessy/Csi_final_Project/smart-intersection/vision/dataset
+train: images/train
+val: images/val
+names:
+  0: car
+  1: pedestrian
+  2: ambulance

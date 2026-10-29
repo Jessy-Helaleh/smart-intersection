@@ -65,4 +65,10 @@ desktop.ini
 
 !ai/models/siren_cnn.onnx
 
-echo "vision/raw_photos/" >> .gitignore
+!vision/models/*.onnx
+
+vision/raw_photos/
+vision/images/
+vision/dataset/
+vision/runs/
+yolov8n.pt
