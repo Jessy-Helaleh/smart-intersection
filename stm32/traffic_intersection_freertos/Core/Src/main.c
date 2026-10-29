@@ -57,7 +57,29 @@ static void MX_ICACHE_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+typedef enum
+{
+    TRAFFIC_RED,
+    TRAFFIC_GREEN,
+    TRAFFIC_YELLOW
+} TrafficState;
 
+typedef enum
+{
+    ALL_RED,
+    NS_GREEN,
+    NS_YELLOW,
+    EW_GREEN,
+    EW_YELLOW
+} IntersectionState;
+
+IntersectionState intersectionState = ALL_RED;
+uint32_t intersectionStartTime = 0;
+uint32_t intersectionDuration = 2000;
+uint8_t nextDirectionNS = 1;
+TrafficState currentState = TRAFFIC_RED;
+uint32_t stateStartTime = 0;
+uint32_t stateDuration = 5000;
 /* USER CODE END 0 */
 
 /**
@@ -117,29 +139,110 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-      /* USER CODE END WHILE */
+     /* USER CODE END WHILE */
 
-      // RED light - 5 seconds
-      BSP_LED_On(LED_RED);
-      HAL_Delay(5000);
-      BSP_LED_Off(LED_RED);
+	      // ==========================================
+	      // 1. FOUR-WAY INTERSECTION STATE MACHINE
+	      // ==========================================
 
-      // GREEN light - 5 seconds
-      BSP_LED_On(LED_GREEN);
-      HAL_Delay(5000);
-      BSP_LED_Off(LED_GREEN);
+	      uint32_t intersectionTime = HAL_GetTick();
 
-      // BLUE light - 2 seconds
-      // Temporarily represents YELLOW
-      BSP_LED_On(LED_BLUE);
-      HAL_Delay(2000);
-      BSP_LED_Off(LED_BLUE);
+	      // Check if the current phase has finished
+	      if ((uint32_t)(intersectionTime - intersectionStartTime)
+	              >= intersectionDuration)
+	      {
+	          switch (intersectionState)
+	          {
+	              case ALL_RED:
+	                  if (nextDirectionNS)
+	                  {
+	                      intersectionState = NS_GREEN;
+	                  }
+	                  else
+	                  {
+	                      intersectionState = EW_GREEN;
+	                  }
 
+	                  intersectionDuration = 5000;
+	                  break;
+
+	              case NS_GREEN:
+	                  intersectionState = NS_YELLOW;
+	                  intersectionDuration = 2000;
+	                  break;
+
+	              case NS_YELLOW:
+	                  intersectionState = ALL_RED;
+	                  intersectionDuration = 2000;
+	                  nextDirectionNS = 0;
+	                  break;
+
+	              case EW_GREEN:
+	                  intersectionState = EW_YELLOW;
+	                  intersectionDuration = 2000;
+	                  break;
+
+	              case EW_YELLOW:
+	                  intersectionState = ALL_RED;
+	                  intersectionDuration = 2000;
+	                  nextDirectionNS = 1;
+	                  break;
+
+	              default:
+	                  intersectionState = ALL_RED;
+	                  intersectionDuration = 2000;
+	                  nextDirectionNS = 1;
+	                  break;
+	          }
+
+	          // Reset the timer for the new phase
+	          intersectionStartTime = intersectionTime;
+	      }
+
+	      // ==========================================
+	      // 2. DISPLAY STATE USING ONBOARD LEDs
+	      // ==========================================
+
+	      // Turn off all LEDs first
+	      BSP_LED_Off(LED_RED);
+	      BSP_LED_Off(LED_GREEN);
+	      BSP_LED_Off(LED_BLUE);
+
+	      // Turn on the LED representing the current phase
+	      switch (intersectionState)
+	      {
+	          case ALL_RED:
+	              BSP_LED_On(LED_RED);
+	              break;
+
+	          case NS_GREEN:
+	          case EW_GREEN:
+	              BSP_LED_On(LED_GREEN);
+	              break;
+
+	          case NS_YELLOW:
+	          case EW_YELLOW:
+	              BSP_LED_On(LED_BLUE);
+	              break;
+
+	          default:
+	              BSP_LED_On(LED_RED);
+	              break;
+	      }
+
+	      /* USER CODE BEGIN 3 */
+	  }
+	  /* USER CODE END 3 */
       /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
+  // Four-way intersection state machine
+
+
   /* USER CODE END 3 */
-}
+  /* USER CODE END 3 */
+  /* USER CODE END 3 */
+
 
 /**
   * @brief System Clock Configuration
