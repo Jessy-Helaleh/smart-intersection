@@ -65,9 +65,20 @@ Une planche plus grande obligerait à monter la caméra beaucoup plus haut. Une 
 
 À compléter.
 
+### 2 nov. – Carte STM32 et liste des phases (Ahmed)
+
+Ahmed utilise une NUCLEO-L552ZE-Q, alors que le plan parlait d'une Nucleo-H563ZI. À confirmer avec l'équipe que c'est bien la carte qu'on garde.
+
+Liste de phases actuelle (prototype en C) : tout-rouge 2 s, vert nord-sud 5 s, jaune nord-sud 2 s, tout-rouge 2 s, vert est-ouest 5 s, jaune est-ouest 2 s, puis on recommence.
+
+Numéros proposés pour le champ « phase » du protocole : 00 tout-rouge, 01 vert nord-sud, 02 jaune nord-sud, 03 vert est-ouest, 04 jaune est-ouest. Le Pi ne propose que 00, 01 ou 03 : les jaunes et les tout-rouges sont des transitions gérées par le STM32. Il faudra ajouter des numéros pour la phase piétonne et les phases d'urgence.
+
+Le jaune de 2 s est plus court que le minimum proposé dans les exigences (3 s). À régler avec Ahmed.
+
 ### Encore à décider
 
-- Liste des phases et leurs numéros (Ahmed)
+- Numéros des phases (proposition ci-dessus) et phases piéton / urgence (Ahmed)
+- Durée du jaune : 2 s (prototype) ou 3 s (exigences) (Ahmed)
 - Broches de la Nucleo pour l'UART, les 12 DEL, les boutons, le PIR et l'écran LCD (Ahmed et moi)
 - Algorithme d'authentification avec SPARKNaCl pour P6 (Ahmed)
 - Modèle de caméra, Wide ou standard, ce qui change la hauteur du mât (Jessy)
