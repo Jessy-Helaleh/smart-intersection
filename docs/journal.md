@@ -63,7 +63,7 @@ Une planche plus grande obligerait à monter la caméra beaucoup plus haut. Une 
 
 ### 26 oct. – Rencontre d'équipe
 
-À compléter.
+Nous avons parler de nos progres et des problemes que nous recontrons.
 
 ### 2 nov. – Carte STM32 et liste des phases (Ahmed)
 
