@@ -71,4 +71,5 @@ vision/raw_photos/
 vision/images/
 vision/dataset/
 vision/runs/
-yolov8n.pt
+yolov8n.ptexternal/
+role-a/hello/hello
