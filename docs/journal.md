@@ -63,7 +63,7 @@ Une planche plus grande obligerait à monter la caméra beaucoup plus haut. Une 
 
 ### 26 oct. – Rencontre d'équipe
 
-Nous avons parler de nos progres et des problemes que nous recontrons.
+À compléter.
 
 ### 2 nov. – Carte STM32 et liste des phases (Ahmed)
 
@@ -75,12 +75,37 @@ Numéros proposés pour le champ « phase » du protocole : 00 tout-rouge, 01 ve
 
 Le jaune de 2 s est plus court que le minimum proposé dans les exigences (3 s). À régler avec Ahmed.
 
+### 4 nov. – Broches des feux (Ahmed)
+
+Ahmed a choisi les broches PE2 à PE13 de la NUCLEO-L552ZE-Q pour les 12 DEL : nord PE2 à PE4, sud PE5 à PE7, est PE8 à PE10, ouest PE11 à PE13 (rouge, jaune, vert dans cet ordre). Elles sont configurées en sorties GPIO et le code compile. Détails dans `docs/maquette/table-broches.md`.
+
+On a pris un seul port (E) et des broches qui se suivent, ce qui rend le câblage et le code plus simples.
+
+### 10 nov. – On reste sur la liaison série
+
+Le plan disait de choisir entre la liaison série et Ethernet (UDP avec FreeRTOS-Plus-TCP) le 6 novembre, avec une règle simple : si aucune trame n'est passée par Ethernet à cette date, on reste sur la liaison série et Ethernet devient un travail futur. Aucune trame n'est passée par Ethernet, donc on garde la liaison série (UART à 115 200 bauds, protocole v1).
+
+Ça a aussi du sens techniquement : 10 trames de 57 octets par seconde, c'est environ 5 % de la liaison série. Ethernet n'apporterait rien pour le débit, et ajouterait une pile réseau à vérifier sur le STM32.
+
+Pour mesurer les délais de bout en bout, on synchronise les horloges avec les réponses `$ACK`, qui contiennent l'heure du STM32 (`tools/simulateur/synchro_horloge.py`). On garde les échanges avec l'aller-retour le plus court et on calcule le décalage et la dérive entre les deux horloges.
+
+### 10 nov. – UART et phases confirmées
+
+Ahmed utilise l'USART3 de la NUCLEO-L552ZE-Q à 115 200 bauds : PB10 pour TX et PB11 pour RX. Le Pi se branche en croisé (GPIO14 vers PB11, GPIO15 vers PB10, masse commune). Détails dans `docs/maquette/table-broches.md`.
+
+Ahmed a confirmé les numéros de phase proposés le 2 novembre : 0 tout-rouge, 1 vert nord-sud, 2 jaune nord-sud, 3 vert est-ouest, 4 jaune est-ouest. Le Pi ne propose que 0, 1 ou 3. Le simulateur et le banc utilisent déjà ces numéros.
+
+Jessy a terminé l'envoi des trames `$TL` côté Pi. Pour l'instant, le Pi envoie toujours « pas d'urgence » avec une étiquette à zéro. Les essais avec de vraies demandes d'urgence (H7 et H8) attendent donc le choix de l'algorithme d'authentification, prévu pour le 11 novembre.
+
+Petit problème trouvé : en recopiant les exemples de trames dans le chat d'équipe, les `*` ont disparu, parce que le chat les prend pour de l'italique. Le `*` avant le CRC est obligatoire (octet 51 de `$TL`, octet 31 de `$ACK`). À l'avenir, on met toujours les trames dans un bloc de code dans le chat.
+
+Le premier test de la liaison entre le Pi et le STM32 est prévu le 11 novembre (plan dans `docs/experiments/test-liaison-11nov.md`).
+
 ### Encore à décider
 
-- Numéros des phases (proposition ci-dessus) et phases piéton / urgence (Ahmed)
+- Phases piéton et urgence (Ahmed)
 - Durée du jaune : 2 s (prototype) ou 3 s (exigences) (Ahmed)
-- Broches de la Nucleo pour l'UART, les 12 DEL, les boutons, le PIR et l'écran LCD (Ahmed et moi)
-- Algorithme d'authentification avec SPARKNaCl pour P6 (Ahmed)
+- Broches de la Nucleo pour les boutons, le PIR et l'écran LCD (Ahmed et moi)
+- Algorithme d'authentification avec SPARKNaCl pour P6 (Ahmed, réunion du 11 nov., proposition dans `docs/protocol/protocole-v2.md`)
 - Modèle de caméra, Wide ou standard, ce qui change la hauteur du mât (Jessy)
 - Format du CSV pour les journaux du STM32 (Ahmed et moi, 29–30 oct.)
-- Série ou Ethernet (toute l'équipe, semaine 7)
