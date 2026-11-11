@@ -52,6 +52,8 @@ Valeurs de temps proposées pour la maquette (à fixer avec Ahmed, parce qu'elle
 - perte de liaison : 300 ms
 - sortie du mode sécurité : 10 trames valides de suite
 
+Mise à jour du 10 nov. : dans le prototype actuel d'Ahmed, le jaune dure 2 s et le tout-rouge 2 s, avec un vert de 5 s. Le tout-rouge respecte le minimum proposé, mais pas le jaune (2 s au lieu de 3 s). Il faut choisir une valeur avant d'écrire la preuve de P3. Les numéros de phase sont confirmés : 0 tout-rouge, 1 vert nord-sud, 2 jaune nord-sud, 3 vert est-ouest, 4 jaune est-ouest.
+
 ## 3. Exigences du protocole
 
 Reprises du protocole v1 (`docs/protocol/protocole-v1.md`).
