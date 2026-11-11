@@ -43,14 +43,24 @@
 
 COM_InitTypeDef BspCOMInit;
 
-/* USER CODE BEGIN PV */
+UART_HandleTypeDef huart3;
 
+/* USER CODE BEGIN PV */
+uint8_t rx_byte;
+volatile uint8_t received_command = 0;
+#define TL_FRAME_SIZE 57
+
+uint8_t tl_frame[TL_FRAME_SIZE];
+
+volatile uint8_t tl_frame_ready = 0;
+volatile uint8_t tl_index = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_ICACHE_Init(void);
+static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -80,6 +90,61 @@ uint8_t nextDirectionNS = 1;
 TrafficState currentState = TRAFFIC_RED;
 uint32_t stateStartTime = 0;
 uint32_t stateDuration = 5000;
+void UpdateIntersectionLEDs(void)
+{
+    // Turn off all 12 external LEDs
+    HAL_GPIO_WritePin(GPIOE,
+        NORTH_RED_Pin | NORTH_YELLOW_Pin | NORTH_GREEN_Pin |
+        SOUTH_RED_Pin | SOUTH_YELLOW_Pin | SOUTH_GREEN_Pin |
+        EAST_RED_Pin | EAST_YELLOW_Pin | EAST_GREEN_Pin |
+        WEST_RED_Pin | WEST_YELLOW_Pin | WEST_GREEN_Pin,
+        GPIO_PIN_RESET);
+
+    switch (intersectionState)
+    {
+        case ALL_RED:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_RED_Pin | SOUTH_RED_Pin |
+                EAST_RED_Pin | WEST_RED_Pin,
+                GPIO_PIN_SET);
+            break;
+
+        case NS_GREEN:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_GREEN_Pin | SOUTH_GREEN_Pin |
+                EAST_RED_Pin | WEST_RED_Pin,
+                GPIO_PIN_SET);
+            break;
+
+        case NS_YELLOW:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_YELLOW_Pin | SOUTH_YELLOW_Pin |
+                EAST_RED_Pin | WEST_RED_Pin,
+                GPIO_PIN_SET);
+            break;
+
+        case EW_GREEN:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_RED_Pin | SOUTH_RED_Pin |
+                EAST_GREEN_Pin | WEST_GREEN_Pin,
+                GPIO_PIN_SET);
+            break;
+
+        case EW_YELLOW:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_RED_Pin | SOUTH_RED_Pin |
+                EAST_YELLOW_Pin | WEST_YELLOW_Pin,
+                GPIO_PIN_SET);
+            break;
+
+        default:
+            HAL_GPIO_WritePin(GPIOE,
+                NORTH_RED_Pin | SOUTH_RED_Pin |
+                EAST_RED_Pin | WEST_RED_Pin,
+                GPIO_PIN_SET);
+            break;
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -112,8 +177,16 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_ICACHE_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+  uint8_t startup_msg[] = "STM32_UART_READY\r\n";
 
+  HAL_UART_Transmit(
+      &huart3,
+      startup_msg,
+      sizeof(startup_msg) - 1,
+      100
+  );
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -134,115 +207,144 @@ int main(void)
   {
     Error_Handler();
   }
-
+  HAL_UART_Receive_IT(&huart3, &rx_byte, 1);
   /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
+
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-     /* USER CODE END WHILE */
+	  // Keep the traffic-light GPIO outputs
+	    UpdateIntersectionLEDs();
 
-	      // ==========================================
-	      // 1. FOUR-WAY INTERSECTION STATE MACHINE
-	      // ==========================================
+	    // UART test: a complete 57-byte buffer was received
+	    if (tl_frame_ready == 1)
+	    {
+	        BSP_LED_Toggle(LED_GREEN);
 
-	      uint32_t intersectionTime = HAL_GetTick();
+	        // Temporary UART test response
+	        uint8_t test_reply[] = "STM32_RECEIVED\r\n";
 
-	      // Check if the current phase has finished
-	      if ((uint32_t)(intersectionTime - intersectionStartTime)
-	              >= intersectionDuration)
-	      {
-	          switch (intersectionState)
-	          {
-	              case ALL_RED:
-	                  if (nextDirectionNS)
-	                  {
-	                      intersectionState = NS_GREEN;
-	                  }
-	                  else
-	                  {
-	                      intersectionState = EW_GREEN;
-	                  }
+	        HAL_UART_Transmit(
+	            &huart3,
+	            test_reply,
+	            sizeof(test_reply) - 1,
+	            100
+	        );
 
-	                  intersectionDuration = 5000;
-	                  break;
+	        tl_frame_ready = 0;
+	    }
+	    static uint32_t lastBlink = 0;
 
-	              case NS_GREEN:
-	                  intersectionState = NS_YELLOW;
-	                  intersectionDuration = 2000;
-	                  break;
+	    if (HAL_GetTick() - lastBlink >= 1000)
+	    {
+	        lastBlink = HAL_GetTick();
+	        BSP_LED_Toggle(LED_BLUE);
+	    }
+	    HAL_Delay(10);
+//	  if (received_command != 0)
+//	  {
+//	      uint8_t command;
+//
+//	      __disable_irq();
+//	      command = received_command;
+//	      received_command = 0;
+//	      __enable_irq();
+//
+//	      switch (command)
+//	      {
+//	          case 'N':
+//	              intersectionState = NS_GREEN;
+//	              break;
+//
+//	          case 'E':
+//	              intersectionState = EW_GREEN;
+//	              break;
+//
+//	          case 'A':
+//	              intersectionState = ALL_RED;
+//	              break;
+//
+//	          default:
+//	              break;
+//	      }
+//
+//	      intersectionStartTime = HAL_GetTick();
+//	  }
+//      uint32_t currentTime = HAL_GetTick();
+//
+//      if (currentTime - intersectionStartTime >= intersectionDuration)
+//      {
+//          intersectionStartTime = currentTime;
+//
+//          switch (intersectionState)
+//          {
+//              case ALL_RED:
+//                  if (nextDirectionNS)
+//                  {
+//                      intersectionState = NS_GREEN;
+//                  }
+//                  else
+//                  {
+//                      intersectionState = EW_GREEN;
+//                  }
+//                  intersectionDuration = 5000;
+//                  break;
+//
+//              case NS_GREEN:
+//                  intersectionState = NS_YELLOW;
+//                  intersectionDuration = 2000;
+//                  break;
+//
+//              case NS_YELLOW:
+//                  intersectionState = ALL_RED;
+//                  intersectionDuration = 2000;
+//                  nextDirectionNS = 0;
+//                  break;
+//
+//              case EW_GREEN:
+//                  intersectionState = EW_YELLOW;
+//                  intersectionDuration = 2000;
+//                  break;
+//
+//              case EW_YELLOW:
+//                  intersectionState = ALL_RED;
+//                  intersectionDuration = 2000;
+//                  nextDirectionNS = 1;
+//                  break;
+//
+//              default:
+//                  intersectionState = ALL_RED;
+//                  intersectionDuration = 2000;
+//                  break;
+//          }
+//      }
 
-	              case NS_YELLOW:
-	                  intersectionState = ALL_RED;
-	                  intersectionDuration = 2000;
-	                  nextDirectionNS = 0;
-	                  break;
+//      UpdateIntersectionLEDs();
+//      BSP_LED_Off(LED_GREEN);
+//      BSP_LED_Off(LED_BLUE);
+//      BSP_LED_Off(LED_RED);
+//
+//      if (intersectionState == ALL_RED)
+//      {
+//          BSP_LED_On(LED_RED);
+//      }
+//      else if (intersectionState == NS_GREEN ||
+//               intersectionState == EW_GREEN)
+//      {
+//          BSP_LED_On(LED_GREEN);
+//      }
+//      else
+//      {
+//          BSP_LED_On(LED_BLUE);
+//      }
 
-	              case EW_GREEN:
-	                  intersectionState = EW_YELLOW;
-	                  intersectionDuration = 2000;
-	                  break;
+    /* USER CODE END WHILE */
 
-	              case EW_YELLOW:
-	                  intersectionState = ALL_RED;
-	                  intersectionDuration = 2000;
-	                  nextDirectionNS = 1;
-	                  break;
-
-	              default:
-	                  intersectionState = ALL_RED;
-	                  intersectionDuration = 2000;
-	                  nextDirectionNS = 1;
-	                  break;
-	          }
-
-	          // Reset the timer for the new phase
-	          intersectionStartTime = intersectionTime;
-	      }
-
-	      // ==========================================
-	      // 2. DISPLAY STATE USING ONBOARD LEDs
-	      // ==========================================
-
-	      // Turn off all LEDs first
-	      BSP_LED_Off(LED_RED);
-	      BSP_LED_Off(LED_GREEN);
-	      BSP_LED_Off(LED_BLUE);
-
-	      // Turn on the LED representing the current phase
-	      switch (intersectionState)
-	      {
-	          case ALL_RED:
-	              BSP_LED_On(LED_RED);
-	              break;
-
-	          case NS_GREEN:
-	          case EW_GREEN:
-	              BSP_LED_On(LED_GREEN);
-	              break;
-
-	          case NS_YELLOW:
-	          case EW_YELLOW:
-	              BSP_LED_On(LED_BLUE);
-	              break;
-
-	          default:
-	              BSP_LED_On(LED_RED);
-	              break;
-	      }
-
-	      /* USER CODE BEGIN 3 */
-	  }
-	  /* USER CODE END 3 */
-      /* USER CODE BEGIN 3 */
+    /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
-  // Four-way intersection state machine
-
-
-  /* USER CODE END 3 */
-  /* USER CODE END 3 */
-  /* USER CODE END 3 */
-
+}
 
 /**
   * @brief System Clock Configuration
@@ -327,6 +429,54 @@ static void MX_ICACHE_Init(void)
 }
 
 /**
+  * @brief USART3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART3_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART3_Init 0 */
+
+  /* USER CODE END USART3_Init 0 */
+
+  /* USER CODE BEGIN USART3_Init 1 */
+
+  /* USER CODE END USART3_Init 1 */
+  huart3.Instance = USART3;
+  huart3.Init.BaudRate = 115200;
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
+  huart3.Init.StopBits = UART_STOPBITS_1;
+  huart3.Init.Parity = UART_PARITY_NONE;
+  huart3.Init.Mode = UART_MODE_TX_RX;
+  huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart3.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart3.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart3.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart3, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart3, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART3_Init 2 */
+
+  /* USER CODE END USART3_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -339,19 +489,26 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOE_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOE, NORTH_RED_Pin|NORTH_YELLOW_Pin|NORTH_GREEN_Pin|SOUTH_RED_Pin
+                          |SOUTH_YELLOW_Pin|SOUTH_GREEN_Pin|EAST_RED_Pin|EAST_YELLOW_Pin
+                          |EAST_GREEN_Pin|WEST_RED_Pin|WEST_YELLOW_Pin|WEST_GREEN_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin : PC7 */
-  GPIO_InitStruct.Pin = GPIO_PIN_7;
+  /*Configure GPIO pins : NORTH_RED_Pin NORTH_YELLOW_Pin NORTH_GREEN_Pin SOUTH_RED_Pin
+                           SOUTH_YELLOW_Pin SOUTH_GREEN_Pin EAST_RED_Pin EAST_YELLOW_Pin
+                           EAST_GREEN_Pin WEST_RED_Pin WEST_YELLOW_Pin WEST_GREEN_Pin */
+  GPIO_InitStruct.Pin = NORTH_RED_Pin|NORTH_YELLOW_Pin|NORTH_GREEN_Pin|SOUTH_RED_Pin
+                          |SOUTH_YELLOW_Pin|SOUTH_GREEN_Pin|EAST_RED_Pin|EAST_YELLOW_Pin
+                          |EAST_GREEN_Pin|WEST_RED_Pin|WEST_YELLOW_Pin|WEST_GREEN_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -359,7 +516,25 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART3)
+    {
+        if (tl_frame_ready == 0)
+        {
+            tl_frame[tl_index] = rx_byte;
+            tl_index++;
 
+            if (tl_index >= TL_FRAME_SIZE)
+            {
+                tl_index = 0;
+                tl_frame_ready = 1;
+            }
+        }
+
+        HAL_UART_Receive_IT(&huart3, &rx_byte, 1);
+    }
+}
 /* USER CODE END 4 */
 
 /**

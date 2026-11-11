@@ -60,6 +60,30 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define NORTH_RED_Pin GPIO_PIN_2
+#define NORTH_RED_GPIO_Port GPIOE
+#define NORTH_YELLOW_Pin GPIO_PIN_3
+#define NORTH_YELLOW_GPIO_Port GPIOE
+#define NORTH_GREEN_Pin GPIO_PIN_4
+#define NORTH_GREEN_GPIO_Port GPIOE
+#define SOUTH_RED_Pin GPIO_PIN_5
+#define SOUTH_RED_GPIO_Port GPIOE
+#define SOUTH_YELLOW_Pin GPIO_PIN_6
+#define SOUTH_YELLOW_GPIO_Port GPIOE
+#define SOUTH_GREEN_Pin GPIO_PIN_7
+#define SOUTH_GREEN_GPIO_Port GPIOE
+#define EAST_RED_Pin GPIO_PIN_8
+#define EAST_RED_GPIO_Port GPIOE
+#define EAST_YELLOW_Pin GPIO_PIN_9
+#define EAST_YELLOW_GPIO_Port GPIOE
+#define EAST_GREEN_Pin GPIO_PIN_10
+#define EAST_GREEN_GPIO_Port GPIOE
+#define WEST_RED_Pin GPIO_PIN_11
+#define WEST_RED_GPIO_Port GPIOE
+#define WEST_YELLOW_Pin GPIO_PIN_12
+#define WEST_YELLOW_GPIO_Port GPIOE
+#define WEST_GREEN_Pin GPIO_PIN_13
+#define WEST_GREEN_GPIO_Port GPIOE
 
 /* USER CODE BEGIN Private defines */
 
