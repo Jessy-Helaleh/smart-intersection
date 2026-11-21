@@ -108,6 +108,7 @@ typedef struct {
     unsigned long frames;
     int   emerg_zone;          /* zone with a flashing light (0..3), or -1 */
     int   emerg_conf;          /* 0..100 */
+    int   emerg_color;         /* 0 unknown, 1 red, 2 blue, 3 both */
     int   bright[NUM_ZONES];   /* very bright pixels per zone in the last frame (for tuning, -L) */
 } result_t;
 
@@ -307,62 +308,115 @@ static int    g_blink_y     = 245;   /* luma at or above which a pixel is "very 
 static int    g_blink_delta = 30;    /* minimum swing of the count, in sampled pixels (-D) */
 static int    g_blink_edges = 3;     /* minimum number of rises within the window */
 static double g_blink_win   = 3.0;   /* seconds */
+static double g_blink_hold  = 2.5;   /* keep the alert this long after the last detection (toy beacons
+                                        flash in bursts with pauses; avoids on/off/on alerts) */
 
 #define BLINK_HIST 256
 typedef struct { double t[BLINK_HIST]; int v[BLINK_HIST]; int head, n; } blink_hist_t;
-static blink_hist_t g_blink[NUM_ZONES];
+static blink_hist_t g_blink[NUM_ZONES];     /* very bright (white, saturated core of the LED) */
+static blink_hist_t g_red[NUM_ZONES];       /* bright red pixels (the coloured glow around it) */
+static blink_hist_t g_blue[NUM_ZONES];      /* bright blue pixels */
 
-/* Count very bright pixels per zone (every 2nd pixel and row) and update the detector.
- * Returns the zone with a flashing light (or -1) and its confidence through the pointers. */
-static void blink_update(const uint8_t* y_plane, uint32_t w, uint32_t h, uint32_t stride,
-                         double t, int bright[NUM_ZONES], int* zone_out, int* conf_out)
+/* Colour check (plan 7.1: "tache rouge ou bleue"). The LED core saturates to white, so the colour
+ * is read in the glow around it: pixels that are fairly bright (luma >= g_glow_y) and strongly
+ * red (V) or blue (U) in the NV12 chroma plane. A painted red or blue car is steady; the glow of
+ * a beacon goes on and off with it, so the coloured count must blink too. */
+static int  g_glow_y       = 120;   /* minimum luma of a glow pixel */
+static int  g_chroma_min   = 25;    /* minimum distance of U or V from 128 */
+static int  g_color_delta  = 15;    /* minimum swing of the coloured count */
+static int  g_color_edges  = 2;     /* minimum rises of the coloured count within the window */
+static bool g_require_color = false;/* -C: alert only if red or blue blinking is seen too */
+
+/* Add one value to a history and return how many times it rose (with hysteresis) within the
+ * window, or 0 if its swing is smaller than min_swing. */
+static int hist_push_edges(blink_hist_t* hz, double t, int value, int min_swing)
 {
+    hz->t[hz->head] = t;
+    hz->v[hz->head] = value;
+    hz->head = (hz->head + 1) % BLINK_HIST;
+    if (hz->n < BLINK_HIST) hz->n++;
+
+    int lo = INT_MAX, hi = INT_MIN, count = 0;
+    int idx0 = (hz->head - hz->n + BLINK_HIST) % BLINK_HIST;
+    for (int k = 0; k < hz->n; k++) {
+        int i = (idx0 + k) % BLINK_HIST;
+        if (t - hz->t[i] > g_blink_win) continue;
+        if (hz->v[i] < lo) lo = hz->v[i];
+        if (hz->v[i] > hi) hi = hz->v[i];
+        count++;
+    }
+    if (count < 6 || hi - lo < min_swing) return 0;
+
+    int mid = (hi + lo) / 2, band = (hi - lo) / 6;
+    int state = 0, edges = 0;                 /* 0 unknown, -1 low, +1 high */
+    for (int k = 0; k < hz->n; k++) {
+        int i = (idx0 + k) % BLINK_HIST;
+        if (t - hz->t[i] > g_blink_win) continue;
+        int v = hz->v[i];
+        if (v >= mid + band) { if (state == -1) edges++; state = 1; }
+        else if (v <= mid - band) state = -1;
+    }
+    return edges;
+}
+
+static const char* COLOR_NAMES[4] = { "?", "red", "blue", "red+blue" };
+
+/* Count very bright and coloured-glow pixels per zone (every 2nd pixel and row) and update the
+ * detector. uv_plane may be NULL (no colour check). Returns the zone with a flashing light (or -1),
+ * its confidence and its colour (0 unknown, 1 red, 2 blue, 3 both) through the pointers. */
+static void blink_update(const uint8_t* y_plane, const uint8_t* uv_plane, uint32_t w, uint32_t h,
+                         uint32_t stride, uint32_t uv_stride, double t, int bright[NUM_ZONES],
+                         int* zone_out, int* conf_out, int* color_out)
+{
+    int red[NUM_ZONES] = { 0 }, blue[NUM_ZONES] = { 0 };
     for (int z = 0; z < NUM_ZONES; z++) bright[z] = 0;
     for (uint32_t yy = 0; yy < h; yy += 2) {
         const uint8_t* line = y_plane + (size_t)yy * stride;
+        const uint8_t* uvl = uv_plane ? uv_plane + (size_t)(yy / 2) * uv_stride : NULL;
         int gy = (int)(yy * GRID_H / h);
         for (uint32_t xx = 0; xx < w; xx += 2) {
-            if (line[xx] < g_blink_y) continue;
+            int luma = line[xx];
+            if (luma < g_glow_y) continue;
             int cell = gy * GRID_W + (int)(xx * GRID_W / w);
+            int zi = -1;
             for (int z = 0; z < NUM_ZONES; z++)
-                if (g_inzone[z][cell]) { bright[z]++; break; }
+                if (g_inzone[z][cell]) { zi = z; break; }
+            if (zi < 0) continue;
+            if (luma >= g_blink_y) { bright[zi]++; continue; }
+            if (uvl == NULL) continue;
+            int du = (int)uvl[(xx / 2) * 2] - 128;       /* NV12: U then V, one pair per 2x2 pixels */
+            int dv = (int)uvl[(xx / 2) * 2 + 1] - 128;
+            if (dv >= g_chroma_min && dv > du + 10) red[zi]++;
+            else if (du >= g_chroma_min && du > dv + 10) blue[zi]++;
         }
     }
 
-    int best_zone = -1, best_edges = 0;
+    int best_zone = -1, best_edges = 0, best_color = 0;
     for (int z = 0; z < NUM_ZONES; z++) {
-        blink_hist_t* hz = &g_blink[z];
-        hz->t[hz->head] = t;
-        hz->v[hz->head] = bright[z];
-        hz->head = (hz->head + 1) % BLINK_HIST;
-        if (hz->n < BLINK_HIST) hz->n++;
-
-        /* oldest to newest, inside the window */
-        int lo = INT_MAX, hi = INT_MIN, count = 0;
-        int idx0 = (hz->head - hz->n + BLINK_HIST) % BLINK_HIST;
-        for (int k = 0; k < hz->n; k++) {
-            int i = (idx0 + k) % BLINK_HIST;
-            if (t - hz->t[i] > g_blink_win) continue;
-            if (hz->v[i] < lo) lo = hz->v[i];
-            if (hz->v[i] > hi) hi = hz->v[i];
-            count++;
-        }
-        if (count < 6 || hi - lo < g_blink_delta) continue;
-
-        /* count rises with hysteresis around the middle, so noise does not count */
-        int mid = (hi + lo) / 2, band = (hi - lo) / 6;
-        int state = 0, edges = 0;                 /* 0 unknown, -1 low, +1 high */
-        for (int k = 0; k < hz->n; k++) {
-            int i = (idx0 + k) % BLINK_HIST;
-            if (t - hz->t[i] > g_blink_win) continue;
-            int v = hz->v[i];
-            if (v >= mid + band) { if (state == -1) edges++; state = 1; }
-            else if (v <= mid - band) state = -1;
-        }
-        if (edges >= g_blink_edges && edges > best_edges) { best_edges = edges; best_zone = z; }
+        int edges  = hist_push_edges(&g_blink[z], t, bright[z], g_blink_delta);
+        int redge  = hist_push_edges(&g_red[z],   t, red[z],    g_color_delta);
+        int bedge  = hist_push_edges(&g_blue[z],  t, blue[z],   g_color_delta);
+        int color  = (redge >= g_color_edges ? 1 : 0) | (bedge >= g_color_edges ? 2 : 0);
+        if (edges < g_blink_edges) continue;
+        if (g_require_color && color == 0) continue;
+        if (edges > best_edges) { best_edges = edges; best_zone = z; best_color = color; }
     }
-    *zone_out = best_zone;
-    *conf_out = best_zone < 0 ? 0 : (40 + 15 * best_edges > 100 ? 100 : 40 + 15 * best_edges);
+    static int held_zone = -1, held_conf = 0, held_color = 0;
+    static double held_t = -1e9;
+    if (best_zone >= 0) {
+        int conf = 40 + 15 * best_edges + (best_color ? 15 : 0);
+        if (best_color || held_zone != best_zone) held_color = best_color;   /* keep colour through pauses */
+        held_zone = best_zone;
+        held_conf = conf > 100 ? 100 : conf;
+        held_t = t;
+    } else if (t - held_t > g_blink_hold) {
+        held_zone = -1;
+        held_conf = 0;
+        held_color = 0;
+    }
+    *zone_out = held_zone;
+    *conf_out = held_conf;
+    *color_out = held_color;
 }
 
 /* ---------- Zones file ---------- */
@@ -464,11 +518,14 @@ static void on_frame(camera_handle_t handle, camera_buffer_t* buffer, void* arg)
     downsample_luma(buffer->framebuf, w, h, stride, grid);
     process_grid(grid);
 
-    int bright[NUM_ZONES], ez, ec;
-    blink_update(buffer->framebuf, w, h, stride, now_s(), bright, &ez, &ec);
+    int bright[NUM_ZONES], ez, ec, ecol;
+    const uint8_t* uv = buffer->framebuf + buffer->framedesc.nv12.uv_offset;
+    blink_update(buffer->framebuf, uv, w, h, stride, (uint32_t)buffer->framedesc.nv12.uv_stride,
+                 now_s(), bright, &ez, &ec, &ecol);
     pthread_mutex_lock(&g_lock);
     g_result.emerg_zone = ez;
     g_result.emerg_conf = ec;
+    g_result.emerg_color = ecol;
     memcpy(g_result.bright, bright, sizeof(bright));
     pthread_mutex_unlock(&g_lock);
 }
@@ -494,7 +551,7 @@ int main(int argc, char* argv[])
     bool show_bright = false;
     const char* mask_path = NULL;
 
-    while ((opt = getopt(argc, argv, "u:z:p:T:a:d:s:m:Y:D:L")) != -1) {
+    while ((opt = getopt(argc, argv, "u:z:p:T:a:d:s:m:Y:D:LC")) != -1) {
         switch (opt) {
         case 'u': unit = (camera_unit_t)atoi(optarg); break;
         case 'z': zones_path = optarg; break;
@@ -505,10 +562,11 @@ int main(int argc, char* argv[])
         case 'Y': g_blink_y = atoi(optarg); break;
         case 'D': g_blink_delta = atoi(optarg); break;
         case 'L': show_bright = true; break;
+        case 'C': g_require_color = true; break;
         case 's': g_snapshot_path = optarg; break;
         case 'm': mask_path = optarg; break;
         default:
-            fprintf(stderr, "usage: %s [-u unit] [-z zones.txt] [-p port] [-T thr] [-a area] [-d grow] [-Y bright] [-D swing] [-L] [-s snap.bmp] [-m mask.bmp]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-u unit] [-z zones.txt] [-p port] [-T thr] [-a area] [-d grow] [-Y bright] [-D swing] [-L] [-C] [-s snap.bmp] [-m mask.bmp]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -568,18 +626,21 @@ int main(int argc, char* argv[])
             int n = snprintf(msg, sizeof(msg),
                 "{\"t\":%.2f,\"counts\":{\"N\":%d,\"E\":%d,\"S\":%d,\"W\":%d},"
                 "\"occ\":{\"N\":%.2f,\"E\":%.2f,\"S\":%.2f,\"W\":%.2f},"
-                "\"emergency\":{\"zone\":\"%s\",\"conf\":%d},\"ready\":%s}",
+                "\"emergency\":{\"zone\":\"%s\",\"conf\":%d,\"color\":\"%s\"},\"ready\":%s}",
                 t, r.counts[0], r.counts[1], r.counts[2], r.counts[3],
-                r.occ[0], r.occ[1], r.occ[2], r.occ[3], ez, r.emerg_conf, r.ready ? "true" : "false");
+                r.occ[0], r.occ[1], r.occ[2], r.occ[3], ez, r.emerg_conf,
+                COLOR_NAMES[r.emerg_color & 3], r.ready ? "true" : "false");
             if (sock >= 0 && n > 0)
                 (void)sendto(sock, msg, (size_t)n, 0, (struct sockaddr*)&dst, sizeof(dst));
-            static int last_ez = -2;
-            if (r.ready && r.emerg_zone != last_ez) {          /* one line when the beacon appears/goes */
-                if (r.emerg_zone >= 0)
-                    printf("\n%7.1fs  ** FLASHING LIGHT on %s (confidence %d) **\n", t, ez, r.emerg_conf);
+            static int last_ez = -2, last_col = -1;
+            if (r.ready && (r.emerg_zone != last_ez || (r.emerg_zone >= 0 && r.emerg_color != last_col))) {
+                if (r.emerg_zone >= 0)                         /* one line when the beacon appears/changes/goes */
+                    printf("\n%7.1fs  ** FLASHING LIGHT on %s, colour %s (confidence %d) **\n",
+                           t, ez, COLOR_NAMES[r.emerg_color & 3], r.emerg_conf);
                 else if (last_ez >= 0)
                     printf("\n%7.1fs  flashing light gone\n", t);
                 last_ez = r.emerg_zone;
+                last_col = r.emerg_color;
             }
             printf("\r%7.1fs  N=%d E=%d S=%d W=%d   occ %.2f %.2f %.2f %.2f   frames %lu   ",
                    t, r.counts[0], r.counts[1], r.counts[2], r.counts[3],
@@ -656,28 +717,51 @@ int main(void)
     int ok = g_result.counts[0] == 2 && g_result.counts[1] == 1 &&
              g_result.counts[2] == 1 && g_result.counts[3] == 3;
 
-    /* Flashing light: a bright spot in E that blinks at ~3 Hz (camera at 30 fps) must be found;
-       a steady bright spot in N (white car, lamp) must not. */
+    /* Flashing light: a white core with a red glow in E that blinks at ~3 Hz (30 fps) must be
+       found, with colour red; a steady bright pink car in N must not. Then the beacon stops. */
     {
-        int bright[NUM_ZONES], ez = -1, ec = 0;
+        uint8_t* uv = malloc((size_t)W * (H / 2));
+        int bright[NUM_ZONES], ez = -1, ec = 0, col = 0;
         double t = 0.0;
+        #define PAINT(x0, y0, x1, y1, Y, U, V) do { draw_rect(frame, W, x0, y0, x1, y1, Y); \
+            for (int yy_ = (y0) / 2; yy_ < (y1) / 2; yy_++) for (int xx_ = (x0) / 2; xx_ < (x1) / 2; xx_++) { \
+                uv[yy_ * W + xx_ * 2] = (U); uv[yy_ * W + xx_ * 2 + 1] = (V); } } while (0)
+        for (int phase = 0; phase < 2; phase++) {
+            int frames = phase == 0 ? 90 : 200;
+            for (int f = 0; f < frames; f++, t += 1.0 / 30.0) {
+                for (int i = 0; i < W * H; i++) frame[i] = (uint8_t)(40 + rand() % 5);
+                memset(uv, 128, (size_t)W * (H / 2));
+                PAINT(560, 40, 620, 120, 160, 120, 190);                    /* steady pink car in N */
+                bool on = phase == 0 ? ((f / 5) % 2 == 0) : false;
+                if (on) {
+                    PAINT(880, 310, 960, 390, 180, 110, 200);               /* red glow */
+                    PAINT(900, 330, 940, 370, 255, 128, 128);               /* saturated white core */
+                }
+                blink_update(frame, uv, W, H, W, W, t, bright, &ez, &ec, &col);
+            }
+            if (phase == 0) {
+                printf("flashing light: zone %s, colour %s, confidence %d\n",
+                       ez >= 0 ? ZONE_NAMES[ez] : "-", COLOR_NAMES[col & 3], ec);
+                ok = ok && ez == 1 && col == 1;
+            } else {
+                printf("after it stops: zone %s\n", ez >= 0 ? ZONE_NAMES[ez] : "-");
+                ok = ok && ez == -1;
+            }
+        }
+        /* -C: a white blinking light with no coloured glow must not raise an alert */
+        g_require_color = true;
+        for (int z = 0; z < NUM_ZONES; z++) { g_blink[z].n = g_red[z].n = g_blue[z].n = 0; }
         for (int f = 0; f < 90; f++, t += 1.0 / 30.0) {
             for (int i = 0; i < W * H; i++) frame[i] = (uint8_t)(40 + rand() % 5);
-            draw_rect(frame, W, 560, 40, 620, 120, 255);             /* steady in N */
-            if ((f / 5) % 2 == 0) draw_rect(frame, W, 900, 330, 940, 370, 255);   /* blinking in E */
-            blink_update(frame, W, H, W, t, bright, &ez, &ec);
+            memset(uv, 128, (size_t)W * (H / 2));
+            if ((f / 5) % 2 == 0) PAINT(900, 330, 940, 370, 255, 128, 128);
+            blink_update(frame, uv, W, H, W, W, t, bright, &ez, &ec, &col);
         }
-        printf("flashing light: zone %s, confidence %d\n", ez >= 0 ? ZONE_NAMES[ez] : "-", ec);
-        ok = ok && ez == 1;
-        /* then the beacon stops: after the window, no zone must be flagged */
-        for (int f = 0; f < 120; f++, t += 1.0 / 30.0) {
-            for (int i = 0; i < W * H; i++) frame[i] = (uint8_t)(40 + rand() % 5);
-            draw_rect(frame, W, 560, 40, 620, 120, 255);
-            draw_rect(frame, W, 900, 330, 940, 370, 255);             /* light now steady */
-            blink_update(frame, W, H, W, t, bright, &ez, &ec);
-        }
-        printf("after it stops: zone %s\n", ez >= 0 ? ZONE_NAMES[ez] : "-");
+        printf("white-only light with -C: zone %s\n", ez >= 0 ? ZONE_NAMES[ez] : "-");
         ok = ok && ez == -1;
+        g_require_color = false;
+        #undef PAINT
+        free(uv);
     }
     printf(ok ? "SELF-TEST PASSED\n" : "SELF-TEST FAILED\n");
     write_gray_bmp("/tmp/cc_test.bmp", frame, W, H, W);
