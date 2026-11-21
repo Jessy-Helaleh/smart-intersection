@@ -10,6 +10,44 @@ Every dated decision the project plan calls for, plus any other team decision wo
 **Why:** the reason / context
 **Made by:** who was involved
 ```
+### 2026-11-21 — Préemption d'urgence par la vision, gyrophare par règle avec couleur
+**Decision:** La demande de préemption est déclenchée par la vision seule pour l'instant : règle du
+gyrophare (pixels très clairs qui clignotent dans une zone, au moins 3 montées en 3 s, alerte
+maintenue 2,5 s) avec vérification de la couleur rouge ou bleue dans le halo (option `-C` de
+`car_counter`). Le Pi propose tout de suite le vert pour l'axe de l'approche concernée et remplit
+les champs d'urgence de `$TL` (direction, confiance). L'étiquette d'authentification reste à zéro
+jusqu'au choix du MAC avec Ahmed (SPARKNaCl). La sirène et la fusion (H6) viennent ensuite.
+**Why:** C'est la version simple prévue à la section 7.1 (« tache rouge ou bleue clignotant à
+fréquence stable »), sans apprentissage, donc exécutable sous QNX sans bibliothèque de ML.
+Testée sur la maquette le 21 nov. : bonne approche détectée (E, S, O), aucune fausse alerte avec
+les voitures ordinaires, couleur « red+blue » reconnue sur la voiture de police.
+**Made by:** Jessy
+
+---
+
+### 2026-11-21 — Zones de comptage à 4 coins et caméra inclinée
+**Decision:** La caméra reste inclinée au-dessus de la maquette (pas parfaitement du dessus). Les
+zones de comptage sont des quadrilatères (`zones.txt`, format `N x1 y1 ... x4 y4`) tracés du
+passage piéton jusqu'au bord du plateau. Seuil `-T 20`, réunion des morceaux d'une voiture
+(dilatation d'une case).
+**Why:** Les 4 approches sont entièrement visibles dans cette position ; un montage exactement
+vertical aurait demandé un support plus haut sans gain net. Résultat : 11 configurations sur 13
+correctes, 3 sur 3 après correction (voir `role-a/NOTES.md`).
+**Made by:** Jessy
+
+---
+
+### 2026-10-23 — Politique de régulation : pression maximale (pas de DQN)
+**Decision:** La politique du projet est la règle de pression maximale (vert à l'axe le plus chargé,
+vert minimal 5 s, vert maximal 30 s). L'agent par renforcement (DQN) n'est pas entraîné.
+**Why:** Décision datée du 23 oct. prévue à la section 7.4 du plan : si l'agent n'a pas convergé, la
+règle de pression maximale reste la politique et H2 demeure testable. Dans SUMO, la pression
+maximale réduit déjà l'attente moyenne de 60 % (14,9 s → 5,9 s, 5 graines) par rapport au cycle
+fixe ; le temps restant est mieux utilisé sur la boucle complète et les campagnes.
+**Made by:** Jessy (consigné le 21 nov.)
+
+---
+
 ### 2026-11-09 — Repli de l'inférence sous QNX (plan, section 6)
 **Decision:** On ne porte pas ONNX Runtime sous QNX. On applique le repli prévu à la section 6 : les versions simples de la section 7.1 tournent sur le Pi sous QNX.
 - Comptage des véhicules : soustraction d'arrière-plan dans quatre zones fixes (une par approche), en C, à partir de `camera_example1_callback` (Camera Module 3, unité 3).
@@ -44,9 +82,13 @@ Every dated decision the project plan calls for, plus any other team decision wo
 ---
 
 ### 2026-11-04 — Liaison Pi ↔ STM32 en série (UART)
-**Decision:** La liaison Pi ↔ STM32 est en série (UART), pas en Ethernet.
-**Why:** À compléter.
-**Made by:** À compléter
+**Decision:** La liaison Pi ↔ STM32 est en série (UART, 115200 bauds, 8N1, 3 fils TX/RX/GND,
+3,3 V des deux côtés). Ethernet devient un travail futur.
+**Why:** Repli prévu à la section 6 du plan (décision du 6 nov.) : la pile FreeRTOS-Plus-TCP n'était
+pas en service en semaine 7. La série suffit pour le battement de cœur à 10 Hz et les trames `$TL`
+de 57 octets du protocole v1. Liaison vérifiée dans les deux sens le 11 nov. (Pi `/dev/ser1`,
+Nucleo USART2 sur CN9).
+**Made by:** Jessy et Ahmed
 
 ---
 
