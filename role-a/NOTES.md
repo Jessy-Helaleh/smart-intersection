@@ -128,6 +128,70 @@ Résultats détaillés dans la feuille « Car counting test — Nov 21 ».
   micro à 100 % dans Windows et placer le haut-parleur à 20-50 cm du micro.
 - L'erreur `ConnectionAbortedError` côté portable est normale quand on arrête le Pi.
 
+### Décision des feux en direct (sans STM32)
+`pi_link.py` affiche maintenant une ligne claire à chaque changement de feu
+(`-> GREEN E-W (waiting N-S=0, E-W=5)`) et écrit un événement `DECISION` dans le journal CSV.
+Nouveau mode `--fixed-cycle 30` : cycle fixe de 30 s par axe, sans tenir compte des comptes
+(référence pour H2).
+
+Test sur la maquette, deux fenêtres SSH : `./car_counter -z zones.txt -T 20` et
+`python3 pi_link.py --dry-run`.
+- Voitures ajoutées sur E-O alors que N-S est vide → passage au vert E-O (9,8 s).
+- À 44,9 s, passage au vert N-S alors que E-O avait 3 voitures et N-S 1 : c'est le **vert
+  maximal de 30 s** (E-O vert depuis 35 s), pour que personne n'attende indéfiniment.
+  Pression maximale bornée par un vert minimal de 5 s et un vert maximal de 30 s.
+
+### Détection du gyrophare (règle, sans apprentissage)
+**Faisabilité.** 6 instantanés de la voiture de police, gyrophare allumé : la lumière sature
+le capteur. Pixels très clairs sur le toit : 711 à 981 quand la lumière est allumée, 370 à 455
+quand elle est éteinte (environ 2 fois plus). Les instantanés sont en niveaux de gris parce
+que `car_counter -s` n'enregistre que la luminance ; la couleur reste disponible dans le plan
+UV de chaque image. Au centre, la lumière apparaît blanche (saturée).
+
+**Méthode** (dans `car_counter.c`) : pour chaque zone et chaque image, on compte les pixels
+très clairs (luminance ≥ 245, un pixel sur 2 en x et en y). Un gyrophare fait monter et
+descendre ce nombre de façon répétée ; une voiture blanche ou une lampe donne un nombre stable.
+Une zone est signalée si, sur les 3 dernières secondes, le nombre varie d'au moins 30 pixels et
+remonte au moins 3 fois (hystérésis autour du milieu). L'alerte est maintenue 2,5 s après la
+dernière détection. Options : `-Y` (seuil de luminance), `-D` (variation minimale), `-L`
+(affiche le nombre de pixels clairs par zone). Le résultat est envoyé à `pi_link.py` dans le
+JSON : `"emergency":{"zone":"W","conf":85}`.
+
+**Résultats sur la maquette**
+- Voiture de police sur E, gyrophare allumé → `FLASHING LIGHT on E` en moins d'une seconde.
+  Déplacée sur S → l'alerte passe sur S. Gyrophare éteint → `flashing light gone`.
+  Voitures ordinaires seules : aucune fausse alerte.
+- Première version : l'alerte s'allumait et s'éteignait toutes les quelques secondes, parce
+  que le gyrophare du jouet clignote par salves avec des pauses. Correction : maintien de
+  l'alerte 2,5 s. Ensuite, sur O : **une seule alerte** de 10,5 s à 20,0 s, terminée seulement
+  quand le gyrophare a été éteint.
+- Auto-test ajouté : un point clignotant à ~3 Hz dans E est trouvé ; un point clair fixe dans N
+  ne l'est pas ; l'alerte disparaît après l'arrêt du clignotement.
+- Pas encore de vérification de la couleur (rouge ou bleu).
+
+### Préemption d'urgence
+`pi_link.py` lit la zone du gyrophare. Si un véhicule d'urgence est détecté, le Pi propose
+**tout de suite** le vert pour l'axe de cette approche (N ou S → vert N-S, E ou O → vert E-O),
+sans attendre le vert minimal, et remplit les champs d'urgence de `$TL` (champ 7 = 1, direction,
+confiance). Quand l'alerte se termine, la pression maximale reprend à partir de cette phase.
+Exemple de trame : `$TL,1,00065,03,02,00,01,1,W,085,03,0000000000000000*C22D`.
+
+Test de bout en bout sur la maquette (`car_counter` + `pi_link.py --dry-run`) :
+- 0 à 17 s : pression maximale normale (le vert suit l'axe le plus chargé).
+- 25,0 s : voiture de police sur O, gyrophare allumé → `EMERGENCY from W` → **vert E-O
+  immédiat**, alors que N-S avait plus de voitures (3 contre 1).
+- 37,0 s : gyrophare éteint → `emergency over` ; E-O reste vert le temps du vert minimal,
+  puis retour au vert N-S à 41,9 s.
+
+**Limite :** l'étiquette d'authentification est encore seize 0 en attendant le MAC convenu
+avec Ahmed (SPARKNaCl). Son moniteur pourra rejeter ces demandes d'ici là.
+
 ### Prochaine étape
-Lundi 23 nov. avec Ahmed : `$ACK` au bon format, puis boucle complète
-voitures → `car_counter` → `pi_link.py` → STM32 → DEL, et vidéo J3.
+Lundi 23 nov. avec Ahmed :
+1. `$ACK` au bon format (37 octets, `\n` seul), puis boucle complète voitures →
+   `car_counter` → `pi_link.py` → STM32 → DEL, et vidéo J3.
+2. Test de préemption sur les vrais feux avec la voiture de police.
+3. Choisir le MAC des demandes d'urgence (algorithme, clé de démonstration).
+
+Ensuite : campagnes H2 (`--fixed-cycle 30` contre pression maximale), partitions QNX et gigue
+(H4), sirène sur le Pi en option, rédaction.
