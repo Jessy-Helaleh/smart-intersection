@@ -15,7 +15,9 @@ The Pi only ever proposes 0, 1 or 3. Yellow and all-red are handled by the STM32
 Usage on the Pi:
   python3 pi_link.py --port /dev/ser1                 # real link, counts from car_counter
   python3 pi_link.py --port /dev/ser1 --fixed-phase 1 # wiring test: always propose green N-S
-  python3 pi_link.py --dry-run                        # no serial port: print frames only
+  python3 pi_link.py --dry-run                        # no serial port: show decisions only
+  python3 pi_link.py --dry-run --show-frames          # ... and print every $TL frame
+  python3 pi_link.py --port /dev/ser1 --fixed-cycle 30  # H2 baseline: switch every 30 s, ignore counts
 
 Emergency preemption is not sent yet (field 7 = 0, tag = sixteen 0s): it needs the siren,
 the beacon detection and Ahmed's SPARKNaCl MAC, which come next.
@@ -121,6 +123,24 @@ class MaxPressure:
         return self.target
 
 
+class FixedCycle:
+    """H2 baseline: alternate N-S and E-W green every `period` seconds, whatever the counts."""
+
+    def __init__(self, period=30.0):
+        self.period = period
+        self.target = GREEN_NS
+        self.since = time.monotonic()
+
+    def decide(self, counts, now):
+        if now - self.since >= self.period:
+            self.target = GREEN_EW if self.target == GREEN_NS else GREEN_NS
+            self.since = now
+        return self.target
+
+
+PHASE_NAMES = {ALL_RED: "ALL RED", GREEN_NS: "GREEN N-S", GREEN_EW: "GREEN E-W"}
+
+
 # ---------- Main loop ----------
 
 def main():
@@ -131,7 +151,10 @@ def main():
     ap.add_argument("--log", default="pi_link_log.csv")
     ap.add_argument("--fixed-phase", type=int, choices=[ALL_RED, GREEN_NS, GREEN_EW],
                     help="always propose this phase (wiring test)")
-    ap.add_argument("--dry-run", action="store_true", help="no serial port, print frames")
+    ap.add_argument("--dry-run", action="store_true", help="no serial port: show decisions only")
+    ap.add_argument("--show-frames", action="store_true", help="print every $TL frame")
+    ap.add_argument("--fixed-cycle", type=float, default=None, metavar="SECONDS",
+                    help="H2 baseline: alternate N-S / E-W every SECONDS, ignoring the counts")
     ap.add_argument("--min-green", type=float, default=5.0)
     ap.add_argument("--max-green", type=float, default=30.0)
     args = ap.parse_args()
@@ -147,7 +170,13 @@ def main():
     log.writerow(["side", "local_ms", "direction", "seq", "event", "phase_proposed",
                   "phase_active", "decision", "reason", "raw"])
 
-    policy = MaxPressure(args.min_green, args.max_green)
+    if args.fixed_cycle is not None:
+        policy = FixedCycle(args.fixed_cycle)
+        print("Policy: fixed cycle, %.0f s per axis (H2 baseline)" % args.fixed_cycle)
+    else:
+        policy = MaxPressure(args.min_green, args.max_green)
+        print("Policy: max-pressure (min green %.0f s, max green %.0f s)" % (args.min_green, args.max_green))
+    last_phase = None
     counts = {"N": 0, "S": 0, "E": 0, "W": 0}
     counts_time = 0.0
     seq, active, last_ack = 0, None, time.monotonic()
@@ -189,7 +218,14 @@ def main():
                 if fd is not None:
                     os.write(fd, frame.encode("ascii"))
                 log.writerow(["PI", ms(), "TX", "%05d" % seq, "FRAME", "%02d" % phase, "", "", "", ""])
-                if fd is None:
+                if phase != last_phase:                        # one clear line per light change
+                    ns, ew = counts["N"] + counts["S"], counts["E"] + counts["W"]
+                    sys.stdout.write("\n%7.1fs  -> %-9s  (waiting N-S=%d, E-W=%d)\n" % (
+                        now - t0, PHASE_NAMES.get(phase, str(phase)), ns, ew))
+                    log.writerow(["PI", ms(), "-", "%05d" % seq, "DECISION", "%02d" % phase, "", "",
+                                  "", "NS=%d EW=%d" % (ns, ew)])
+                    last_phase = phase
+                if args.show_frames:
                     print(frame.strip())
                 seq = (seq + 1) % 65536
                 if seq % 10 == 0:                              # status line once per second
