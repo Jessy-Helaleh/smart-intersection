@@ -57,3 +57,77 @@ de la carte (réseau maison). On peut alors se connecter avec `qnxpi.local`.
 - Après un re-flash, l'empreinte SSH change. Utiliser `ssh-keygen -R <hôte>` pour
   effacer l'ancienne.
 - Mot de passe root du QSTI : `root`.
+
+## 2026-11-21 — Caméra au-dessus de la maquette, comptage des voitures, test du son
+
+### Caméra : image noire
+1. `./car_counter -s snap.bmp` donnait une image entièrement noire (tous les pixels à 0).
+   Première cause : le programme sauvegardait la toute première image, avant que
+   l'exposition automatique se règle.
+2. Après le montage de la caméra, `camera_example1_callback -u 3` donnait une luminance
+   moyenne de **0,27** (contre ~109 le 9 nov.), même avec une lampe de poche dans l'objectif.
+   **Cause : la nappe s'était desserrée en manipulant la caméra.** Pi éteint
+   (`su root -c sync`, puis débranché), nappe réinsérée aux deux bouts + petit connecteur
+   du capteur pressé → moyenne **93,8**.
+3. `car_counter -s` restait noir alors que l'exemple QNX voyait 93. Nouvelle version de
+   `car_counter.c` : n'impose plus le format (prend celui de la caméra, comme l'exemple),
+   attend au moins 60 images **et** une image non noire, copie l'image avant de l'écrire,
+   et affiche la luminosité toutes les 10 images. Résultat : luminosité stable à 94 dès
+   l'image 30, instantané correct.
+- À retenir : manipuler la nappe doucement, la scotcher en courbe sans tirer sur les
+  connecteurs. Tester d'abord avec `camera_example1_callback -u 3` (luminance ≈ 90-110 = OK).
+- Compilation croisée sur le portable (le Pi n'a pas les en-têtes de la caméra) :
+  ```
+  %USERPROFILE%\qnx800\qnxsdp-env.bat
+  qcc -Vgcc_ntoaarch64le car_counter.c -o car_counter -lcamapi -lsocket
+  scp -o MACs=hmac-sha2-256 car_counter zones.txt qnxuser@192.168.137.50:~/
+  ```
+
+### Placement de la caméra
+- Vue inclinée (pas parfaitement du dessus), mais les 4 approches sont entièrement visibles
+  jusqu'au bord du plateau. Image 2304 × 1296.
+- `car_counter.c` accepte maintenant des **zones à 4 coins** (quadrilatères) en plus des
+  rectangles, pour une vue inclinée. Format de `zones.txt` : `N x1 y1 x2 y2 x3 y3 x4 y4`
+  (fractions de l'image). Zones tracées de la ligne du passage piéton jusqu'au bord du
+  plateau ; voir `vision_qnx/zones_overlay.jpg`. N = haut, E = droite, S = bas, O = gauche
+  (N-S et E-O sont les deux axes).
+- Premier tracé : les zones commençaient trop loin du passage piéton, et les voitures
+  arrêtées au feu étaient en partie dehors → zones ramenées jusqu'au passage piéton.
+
+### Comptage des voitures sur la maquette réelle
+Commande : `./car_counter -z zones.txt -T 20` (plateau **vide** jusqu'à « Background learned »).
+Résultats détaillés dans la feuille « Car counting test — Nov 21 ».
+- **Version 1 : 8 configurations correctes sur 10.** Les deux erreurs comptent trop :
+  - 3/1/0/0 compté 4/1/0/0 : une voiture coupée en deux (vitres ou bandes sombres,
+    proches du noir du plateau) ;
+  - 1/1/1/1 compté 2/3/3/1 : test fait vers 17 h 30, après le coucher du soleil. L'arrière-plan
+    avait été appris à la lumière du jour, donc le changement d'éclairage crée de faux objets.
+- **Correction :** les morceaux d'une même voiture sont réunis (dilatation de 1 case de la
+  grille 160 × 90, option `-d`). Deux voitures doivent être séparées d'environ 1-2 cm pour
+  compter comme deux. Auto-test ajouté : une voiture coupée par une bande compte 1 (2 sans
+  la correction).
+- **Version 2 : 3 configurations sur 3 correctes** (3/1/0/0, 1/1/1/1 et 1/1/2/1 avec 5 voitures),
+  après avoir relancé l'apprentissage de l'arrière-plan. **Total : 11 / 13.**
+- `-T 20` (au lieu de 30) pour détecter la voiture rouge foncé sur le plateau noir.
+  Les voitures claires sont plus fiables.
+
+### Éclairage
+- L'arrière-plan est réappris à chaque lancement, donc un autre local (université) n'est
+  pas un problème en soi. Ce qui compte : un éclairage **stable pendant** le fonctionnement.
+- Relancer `car_counter` (plateau vide) dès que la lumière change.
+- Pour la démo : apporter une lampe à LED fixée au support de la caméra, pour que
+  l'éclairage soit le même partout. Ne pas placer les DEL des feux sur les routes (zones).
+
+### Son : micro USB du portable → Pi
+- Python installé sur le portable Asus (Python 3.15, gestionnaire d'installation de python.org),
+  puis `py -m pip install sounddevice`.
+- Pi : `python3 recv_audio.py --seconds 20 --out siren_test.wav`
+  Portable : `py role-a\audio\send_audio.py --device 1` (1 = USB PnP Sound Device, par défaut).
+- **Fonctionne de bout en bout** : le Pi reçoit le flux et la sirène est audible dans le
+  fichier enregistré. Niveau faible (~30 sans son proche) : régler le volume d'entrée du
+  micro à 100 % dans Windows et placer le haut-parleur à 20-50 cm du micro.
+- L'erreur `ConnectionAbortedError` côté portable est normale quand on arrête le Pi.
+
+### Prochaine étape
+Lundi 23 nov. avec Ahmed : `$ACK` au bon format, puis boucle complète
+voitures → `car_counter` → `pi_link.py` → STM32 → DEL, et vidéo J3.
