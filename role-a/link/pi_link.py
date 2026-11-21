@@ -1,0 +1,240 @@
+"""Rôle A — Liaison Pi → STM32 (protocole v1 de Daniella) + décision par pression maximale.
+
+Runs on the Raspberry Pi under QNX with plain Python 3 (standard library only).
+
+Every 100 ms (10 Hz, EX01) it:
+  1. reads the latest car counts sent by car_counter over UDP (127.0.0.1:6000),
+  2. chooses the phase to propose with the max-pressure rule (plan, section 7.1),
+  3. sends one $TL frame (57 bytes, CRC-16/CCITT-FALSE) on the serial port,
+  4. reads the $ACK replies, checks their CRC, and tracks the phase really shown,
+  5. logs every frame in the shared CSV format (protocol v1, section 10).
+
+Phases (Ahmed's list, Nov 2): 0 all-red, 1 green N-S, 2 yellow N-S, 3 green E-W, 4 yellow E-W.
+The Pi only ever proposes 0, 1 or 3. Yellow and all-red are handled by the STM32 monitor.
+
+Usage on the Pi:
+  python3 pi_link.py --port /dev/ser1                 # real link, counts from car_counter
+  python3 pi_link.py --port /dev/ser1 --fixed-phase 1 # wiring test: always propose green N-S
+  python3 pi_link.py --dry-run                        # no serial port: print frames only
+
+Emergency preemption is not sent yet (field 7 = 0, tag = sixteen 0s): it needs the siren,
+the beacon detection and Ahmed's SPARKNaCl MAC, which come next.
+"""
+import argparse
+import binascii
+import csv
+import json
+import os
+import select
+import socket
+import sys
+import time
+
+# ---------- Protocol v1 ----------
+
+ALL_RED, GREEN_NS, YELLOW_NS, GREEN_EW, YELLOW_EW = 0, 1, 2, 3, 4
+TL_LEN, ACK_LEN = 57, 37
+ZERO_TAG = "0" * 16
+
+
+def crc16(text):
+    """CRC-16/CCITT-FALSE over the characters between '$' and '*' (check value 29B1)."""
+    return "%04X" % binascii.crc_hqx(text.encode("ascii"), 0xFFFF)
+
+
+def build_tl(seq, n, s, e, w, phase, emergency=False, direction="-", confidence=0, tag=ZERO_TAG):
+    """Build one 57-byte $TL frame, newline included. Note the order: N, S, E, W."""
+    clamp = lambda v: max(0, min(99, int(v)))
+    if not emergency:
+        direction, confidence, tag = "-", 0, ZERO_TAG
+    body = "TL,1,%05d,%02d,%02d,%02d,%02d,%d,%s,%03d,%02d,%s" % (
+        seq % 65536, clamp(n), clamp(s), clamp(e), clamp(w),
+        1 if emergency else 0, direction, confidence, phase, tag)
+    frame = "$%s*%s\n" % (body, crc16(body))
+    assert len(frame) == TL_LEN, len(frame)
+    return frame
+
+
+def parse_ack(line):
+    """Return a dict for a valid 37-byte $ACK line, else None (bad length, format or CRC)."""
+    if not line.endswith("\n"):
+        line += "\n"
+    if len(line) != ACK_LEN or not line.startswith("$ACK,1,") or line[31] != "*":
+        return None
+    body, crc = line[1:31], line[32:36]
+    if crc16(body) != crc:
+        return None
+    try:
+        return {
+            "seq": int(line[7:12]),
+            "phase": int(line[13:15]),
+            "decision": line[16:19],
+            "reason": line[20:22],
+            "stm_ms": int(line[23:31]),
+        }
+    except ValueError:
+        return None
+
+
+# ---------- Serial port (POSIX termios, works on QNX) ----------
+
+def open_serial(path, baud=115200):
+    import termios
+    fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    attrs = termios.tcgetattr(fd)
+    attrs[0] = 0                                                    # iflag: raw input
+    attrs[1] = 0                                                    # oflag: raw output
+    attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL         # 8N1, no flow control
+    attrs[3] = 0                                                    # lflag: no echo, not canonical
+    speed = getattr(termios, "B%d" % baud)
+    attrs[4] = attrs[5] = speed
+    attrs[6][termios.VMIN] = 0
+    attrs[6][termios.VTIME] = 0
+    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+    termios.tcflush(fd, termios.TCIOFLUSH)
+    return fd
+
+
+# ---------- Max-pressure decision (plan 7.1) ----------
+
+class MaxPressure:
+    """Green goes to the axis with more waiting cars, within min and max green times."""
+
+    def __init__(self, min_green=5.0, max_green=30.0):
+        self.min_green, self.max_green = min_green, max_green
+        self.target = GREEN_NS
+        self.since = time.monotonic()
+
+    def decide(self, counts, now):
+        ns = counts["N"] + counts["S"]
+        ew = counts["E"] + counts["W"]
+        held = now - self.since
+        other = GREEN_EW if self.target == GREEN_NS else GREEN_NS
+        mine, theirs = (ns, ew) if self.target == GREEN_NS else (ew, ns)
+        switch = False
+        if held >= self.min_green and theirs > mine:
+            switch = True                                   # the other axis is more loaded
+        elif held >= self.max_green and theirs > 0:
+            switch = True                                   # nobody waits forever
+        if switch:
+            self.target, self.since = other, now
+        return self.target
+
+
+# ---------- Main loop ----------
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", default="/dev/ser1", help="serial device of the Pi UART")
+    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--udp", type=int, default=6000, help="port where car_counter sends counts")
+    ap.add_argument("--log", default="pi_link_log.csv")
+    ap.add_argument("--fixed-phase", type=int, choices=[ALL_RED, GREEN_NS, GREEN_EW],
+                    help="always propose this phase (wiring test)")
+    ap.add_argument("--dry-run", action="store_true", help="no serial port, print frames")
+    ap.add_argument("--min-green", type=float, default=5.0)
+    ap.add_argument("--max-green", type=float, default=30.0)
+    args = ap.parse_args()
+
+    fd = None if args.dry_run else open_serial(args.port, args.baud)
+
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.1", args.udp))
+    udp.setblocking(False)
+
+    log_file = open(args.log, "w", newline="")
+    log = csv.writer(log_file)
+    log.writerow(["side", "local_ms", "direction", "seq", "event", "phase_proposed",
+                  "phase_active", "decision", "reason", "raw"])
+
+    policy = MaxPressure(args.min_green, args.max_green)
+    counts = {"N": 0, "S": 0, "E": 0, "W": 0}
+    counts_time = 0.0
+    seq, active, last_ack = 0, None, time.monotonic()
+    link_error = False
+    rx_buf = ""
+    t0 = time.monotonic()
+    next_send = t0
+    ms = lambda: int((time.monotonic() - t0) * 1000)
+
+    print("Sending $TL every 100 ms on %s. Ctrl+C to stop. Log: %s"
+          % ("(dry run)" if fd is None else args.port, args.log))
+    try:
+        while True:
+            now = time.monotonic()
+
+            # 1. latest counts from car_counter (keep the newest datagram)
+            while True:
+                try:
+                    data = udp.recv(1024)
+                except (BlockingIOError, OSError):
+                    break
+                try:
+                    msg = json.loads(data.decode())
+                    if msg.get("ready"):
+                        counts = {k: int(msg["counts"][k]) for k in "NSEW"}
+                        counts_time = now
+                except (ValueError, KeyError):
+                    pass
+            if now - counts_time > 2.0:
+                counts = {"N": 0, "S": 0, "E": 0, "W": 0}     # stale vision: report nothing waiting
+
+            # 2-3. one frame every 100 ms
+            if now >= next_send:
+                next_send += 0.1
+                if now - next_send > 0.1:                      # we fell behind: resynchronise
+                    next_send = now + 0.1
+                phase = args.fixed_phase if args.fixed_phase is not None else policy.decide(counts, now)
+                frame = build_tl(seq, counts["N"], counts["S"], counts["E"], counts["W"], phase)
+                if fd is not None:
+                    os.write(fd, frame.encode("ascii"))
+                log.writerow(["PI", ms(), "TX", "%05d" % seq, "FRAME", "%02d" % phase, "", "", "", ""])
+                if fd is None:
+                    print(frame.strip())
+                seq = (seq + 1) % 65536
+                if seq % 10 == 0:                              # status line once per second
+                    sys.stdout.write("\rseq %05d  N=%d S=%d E=%d W=%d  proposed %d  active %s  %s   " % (
+                        seq, counts["N"], counts["S"], counts["E"], counts["W"], phase,
+                        "-" if active is None else active,
+                        "LINK_ERROR" if link_error else ("link OK" if fd is not None else "")))
+                    sys.stdout.flush()
+                    log_file.flush()
+
+            # 4. replies
+            if fd is not None:
+                r, _, _ = select.select([fd], [], [], 0.01)
+                if r:
+                    try:
+                        rx_buf += os.read(fd, 512).decode("ascii", "replace")
+                    except BlockingIOError:
+                        pass
+                while "\n" in rx_buf:
+                    line, rx_buf = rx_buf.split("\n", 1)
+                    start = line.find("$ACK")
+                    if start < 0:
+                        continue
+                    ack = parse_ack(line[start:])
+                    if ack is None:
+                        log.writerow(["PI", ms(), "RX", "", "DROP_FORMAT", "", "", "", "", line[start:]])
+                        continue
+                    active, last_ack = ack["phase"], time.monotonic()
+                    link_error = False
+                    event = {"ACC": "ACCEPT", "REJ": "REJECT", "SAF": "SAFE"}.get(ack["decision"], "OTHER")
+                    log.writerow(["PI", ms(), "RX", "%05d" % ack["seq"], event, "", "%02d" % ack["phase"],
+                                  ack["decision"], ack["reason"], ""])
+                if time.monotonic() - last_ack > 0.3 and not link_error:
+                    link_error = True
+                    log.writerow(["PI", ms(), "-", "", "LINK_ERROR", "", "", "", "", ""])
+            else:
+                time.sleep(0.01)
+
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        log_file.close()
+        if fd is not None:
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,11 +9,11 @@ de décision.
 
 Sur le Pi (si `clang` est présent) :
 ```
-clang car_counter.c -o car_counter -lcamapi
+clang car_counter.c -o car_counter -lcamapi -lsocket
 ```
 Sur le portable (paquets `com.qnx.qnx800.target.sf.camapi` et `sf.base` requis) :
 ```
-qcc -Vgcc_ntoaarch64le car_counter.c -o car_counter -lcamapi
+qcc -Vgcc_ntoaarch64le car_counter.c -o car_counter -lcamapi -lsocket
 ```
 Test hors caméra (n'importe quel PC) : `gcc -DCC_TEST car_counter.c -o cc_test -lpthread && ./cc_test`
 

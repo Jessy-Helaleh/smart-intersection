@@ -24,8 +24,8 @@
  *   -s  save one camera frame as a grayscale BMP and exit (to draw the zones)
  *   -m  after learning, save the foreground mask as BMP every second (debugging)
  *
- * Build on the Pi (self-hosted):   clang car_counter.c -o car_counter -lcamapi
- * Cross-build on the laptop:       qcc -Vgcc_ntoaarch64le car_counter.c -o car_counter -lcamapi
+ * Build on the Pi (self-hosted):   clang car_counter.c -o car_counter -lcamapi -lsocket
+ * Cross-build on the laptop:       qcc -Vgcc_ntoaarch64le car_counter.c -o car_counter -lcamapi -lsocket
  */
 
 #include <errno.h>
@@ -59,16 +59,41 @@
 static const char* ZONE_NAMES[NUM_ZONES] = { "N", "E", "S", "W" };
 
 typedef struct {
-    float x0, y0, x1, y1;   /* rectangle, as fractions of the image (0..1) */
+    float x[4], y[4];   /* 4 corners in order (around the shape), as fractions of the image (0..1) */
 } zone_t;
 
+#define RECT(x0, y0, x1, y1) { { x0, x1, x1, x0 }, { y0, y0, y1, y1 } }
 /* Default zones: a simple cross. Replace them with zones.txt once you have a snapshot. */
 static zone_t g_zones[NUM_ZONES] = {
-    { 0.40f, 0.00f, 0.60f, 0.40f },   /* N: top    */
-    { 0.60f, 0.40f, 1.00f, 0.60f },   /* E: right  */
-    { 0.40f, 0.60f, 0.60f, 1.00f },   /* S: bottom */
-    { 0.00f, 0.40f, 0.40f, 0.60f },   /* W: left   */
+    RECT(0.40f, 0.00f, 0.60f, 0.40f),   /* N: top    */
+    RECT(0.60f, 0.40f, 1.00f, 0.60f),   /* E: right  */
+    RECT(0.40f, 0.60f, 0.60f, 1.00f),   /* S: bottom */
+    RECT(0.00f, 0.40f, 0.40f, 0.60f),   /* W: left   */
 };
+
+/* Which grid cells belong to each zone, filled by build_zone_masks(). */
+static uint8_t g_inzone[NUM_ZONES][GRID_W * GRID_H];
+
+/* Point-in-polygon (ray casting) for a 4-corner zone. Works for tilted camera views. */
+static int point_in_zone(const zone_t* z, float px, float py)
+{
+    int inside = 0;
+    for (int i = 0, j = 3; i < 4; j = i++) {
+        if (((z->y[i] > py) != (z->y[j] > py)) &&
+            (px < (z->x[j] - z->x[i]) * (py - z->y[i]) / (z->y[j] - z->y[i]) + z->x[i]))
+            inside = !inside;
+    }
+    return inside;
+}
+
+static void build_zone_masks(void)
+{
+    for (int z = 0; z < NUM_ZONES; z++)
+        for (int y = 0; y < GRID_H; y++)
+            for (int x = 0; x < GRID_W; x++)
+                g_inzone[z][y * GRID_W + x] = (uint8_t)point_in_zone(
+                    &g_zones[z], (x + 0.5f) / GRID_W, (y + 0.5f) / GRID_H);
+}
 
 static int g_threshold = 30;   /* luma difference (0..255) that counts as "changed" */
 static int g_min_area  = 12;   /* minimum blob size, in grid pixels, to count as a car */
@@ -155,28 +180,22 @@ static int write_gray_bmp(const char* path, const uint8_t* img, int w, int h, in
 /* ---------- Counting ---------- */
 
 /* Count blobs of foreground pixels inside one zone (4-connected flood fill). */
-static int count_blobs_in_zone(const uint8_t* mask, const zone_t* z, float* occupancy)
+static int count_blobs_in_zone(const uint8_t* mask, int zi, float* occupancy)
 {
     static uint8_t visited[GRID_W * GRID_H];
     static int stack[GRID_W * GRID_H];
-
-    int zx0 = (int)(z->x0 * GRID_W), zx1 = (int)(z->x1 * GRID_W);
-    int zy0 = (int)(z->y0 * GRID_H), zy1 = (int)(z->y1 * GRID_H);
-    if (zx0 < 0) zx0 = 0;
-    if (zy0 < 0) zy0 = 0;
-    if (zx1 > GRID_W) zx1 = GRID_W;
-    if (zy1 > GRID_H) zy1 = GRID_H;
-    if (zx1 <= zx0 || zy1 <= zy0) { *occupancy = 0.0f; return 0; }
+    const uint8_t* in = g_inzone[zi];
 
     memset(visited, 0, sizeof(visited));
-    int blobs = 0, fg = 0, total = (zx1 - zx0) * (zy1 - zy0);
+    int blobs = 0, fg = 0, total = 0;
 
-    for (int y = zy0; y < zy1; y++) {
-        for (int x = zx0; x < zx1; x++) {
-            int idx = y * GRID_W + x;
-            if (!mask[idx]) continue;
-            fg++;
-            if (visited[idx]) continue;
+    for (int idx = 0; idx < GRID_W * GRID_H; idx++) {
+        if (!in[idx]) continue;
+        total++;
+        if (!mask[idx]) continue;
+        fg++;
+        if (visited[idx]) continue;
+        {
             /* flood fill this blob, staying inside the zone */
             int sp = 0, area = 0;
             stack[sp++] = idx;
@@ -188,9 +207,9 @@ static int count_blobs_in_zone(const uint8_t* mask, const zone_t* z, float* occu
                 const int nx[4] = { px - 1, px + 1, px, px };
                 const int ny[4] = { py, py, py - 1, py + 1 };
                 for (int k = 0; k < 4; k++) {
-                    if (nx[k] < zx0 || nx[k] >= zx1 || ny[k] < zy0 || ny[k] >= zy1) continue;
+                    if (nx[k] < 0 || nx[k] >= GRID_W || ny[k] < 0 || ny[k] >= GRID_H) continue;
                     int q = ny[k] * GRID_W + nx[k];
-                    if (mask[q] && !visited[q]) {
+                    if (in[q] && mask[q] && !visited[q]) {
                         visited[q] = 1;
                         stack[sp++] = q;
                     }
@@ -199,7 +218,7 @@ static int count_blobs_in_zone(const uint8_t* mask, const zone_t* z, float* occu
             if (area >= g_min_area) blobs++;
         }
     }
-    *occupancy = (float)fg / (float)total;
+    *occupancy = total ? (float)fg / (float)total : 0.0f;
     return blobs;
 }
 
@@ -242,7 +261,7 @@ static void process_grid(const uint8_t* grid)
 
     result_t r;
     for (int z = 0; z < NUM_ZONES; z++)
-        r.counts[z] = count_blobs_in_zone(clean, &g_zones[z], &r.occ[z]);
+        r.counts[z] = count_blobs_in_zone(clean, z, &r.occ[z]);
 
     pthread_mutex_lock(&g_lock);
     memcpy(g_result.counts, r.counts, sizeof(r.counts));
@@ -255,18 +274,33 @@ static void process_grid(const uint8_t* grid)
 
 /* ---------- Zones file ---------- */
 
-/* zones.txt: one line per approach, fractions of the image:  N 0.40 0.00 0.60 0.40 */
+/* zones.txt: one line per approach, fractions of the image (0..1). Two formats:
+ *   rectangle:  N x0 y0 x1 y1
+ *   4 corners:  N x1 y1 x2 y2 x3 y3 x4 y4   (corners in order around the shape; for tilted views)
+ * Lines starting with # are comments. */
 static int load_zones(const char* path)
 {
     FILE* f = fopen(path, "r");
     if (f == NULL) { perror(path); return -1; }
-    char name[8];
-    float a, b, c, d;
+    char line[256], name[8];
+    float v[8];
     int loaded = 0;
-    while (fscanf(f, "%7s %f %f %f %f", name, &a, &b, &c, &d) == 5) {
+    while (fgets(line, sizeof(line), f) != NULL) {
+        if (line[0] == '#') continue;
+        int n = sscanf(line, "%7s %f %f %f %f %f %f %f %f", name,
+                       &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+        zone_t zz;
+        if (n == 9) {
+            for (int i = 0; i < 4; i++) { zz.x[i] = v[2 * i]; zz.y[i] = v[2 * i + 1]; }
+        } else if (n == 5) {
+            zone_t r = RECT(v[0], v[1], v[2], v[3]);
+            zz = r;
+        } else {
+            continue;
+        }
         for (int z = 0; z < NUM_ZONES; z++) {
             if (strcmp(name, ZONE_NAMES[z]) == 0) {
-                g_zones[z] = (zone_t){ a, b, c, d };
+                g_zones[z] = zz;
                 loaded++;
             }
         }
@@ -297,16 +331,40 @@ static void on_frame(camera_handle_t handle, camera_buffer_t* buffer, void* arg)
     uint32_t h = buffer->framedesc.nv12.height;
     uint32_t stride = buffer->framedesc.nv12.stride;
 
+    static int frames_seen = 0;
+    frames_seen++;
+
+    /* Mean brightness, sampled like QNX's camera_example1 (every 8th pixel). */
+    double sum = 0.0;
+    uint32_t n = 0;
+    for (uint32_t y = 0; y < h; y += 8) {
+        const uint8_t* line = buffer->framebuf + (size_t)y * stride;
+        for (uint32_t x = 0; x < w; x += 8) { sum += line[x]; n++; }
+    }
+    double mean = n ? sum / n : 0.0;
+
     if (g_snapshot_path != NULL) {
-        if (!g_snapshot_done) {
-            if (write_gray_bmp(g_snapshot_path, buffer->framebuf, (int)w, (int)h, (int)stride) == 0)
-                printf("Saved %ux%u snapshot to %s\n", w, h, g_snapshot_path);
-            else
-                printf("Could not write %s\n", g_snapshot_path);
-            g_snapshot_done = 1;
-        }
+        if (g_snapshot_done) return;
+        if (frames_seen % 10 == 0)
+            printf("frame %d: %ux%u stride %u, mean brightness %.1f\n", frames_seen, w, h, stride, mean);
+        /* Wait for auto-exposure: at least 60 frames AND a non-black image (give up at 150). */
+        if (frames_seen < 60 || (mean < 5.0 && frames_seen < 150)) return;
+        if (mean < 5.0) printf("Warning: image still dark (mean %.1f)\n", mean);
+        /* Copy the luma plane first, so the camera can't reuse the buffer while we write. */
+        uint8_t* copy = malloc((size_t)w * h);
+        if (copy == NULL) { printf("Out of memory\n"); g_snapshot_done = 1; return; }
+        for (uint32_t y = 0; y < h; y++)
+            memcpy(copy + (size_t)y * w, buffer->framebuf + (size_t)y * stride, w);
+        if (write_gray_bmp(g_snapshot_path, copy, (int)w, (int)h, (int)w) == 0)
+            printf("Saved %ux%u snapshot to %s (frame %d, mean brightness %.1f)\n",
+                   w, h, g_snapshot_path, frames_seen, mean);
+        else
+            printf("Could not write %s\n", g_snapshot_path);
+        free(copy);
+        g_snapshot_done = 1;
         return;
     }
+    if (frames_seen < 60) return;   /* let auto-exposure settle before learning the background */
 
     downsample_luma(buffer->framebuf, w, h, stride, grid);
     process_grid(grid);
@@ -350,6 +408,7 @@ int main(int argc, char* argv[])
         fprintf(stderr, "zones file must define N, E, S and W\n");
         return EXIT_FAILURE;
     }
+    build_zone_masks();
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -367,7 +426,7 @@ int main(int argc, char* argv[])
         printf("Failed to open camera unit %d: err = %d\n", (int)unit, err);
         return EXIT_FAILURE;
     }
-    (void)camera_set_vf_property(handle, CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12);
+    /* Use the camera's configured format (NV12 on the Pi 4), like QNX's camera_example1. */
 
     err = camera_start_viewfinder(handle, on_frame, NULL, NULL);
     if (err != CAMERA_EOK) {
@@ -377,7 +436,7 @@ int main(int argc, char* argv[])
     }
 
     if (g_snapshot_path != NULL) {
-        for (int i = 0; i < 100 && !g_snapshot_done && !g_stop; i++) usleep(50000);
+        for (int i = 0; i < 300 && !g_snapshot_done && !g_stop; i++) usleep(50000);
     } else {
         printf("Learning the empty background (%d frames): keep the intersection EMPTY...\n", LEARN_FRAMES);
         printf("Sending counts to UDP 127.0.0.1:%d. Ctrl+C to stop.\n", port);
@@ -440,6 +499,14 @@ int main(void)
     const int W = 1280, H = 720;
     uint8_t* frame = malloc((size_t)W * H);
     uint8_t grid[GRID_W * GRID_H];
+    build_zone_masks();
+
+    /* 4-corner zones: a tilted square must contain its centre but not a point outside it */
+    zone_t tilt = { { 0.5f, 0.7f, 0.5f, 0.3f }, { 0.3f, 0.5f, 0.7f, 0.5f } };
+    if (!point_in_zone(&tilt, 0.5f, 0.5f) || point_in_zone(&tilt, 0.32f, 0.32f)) {
+        printf("SELF-TEST FAILED (tilted zone)\n");
+        return 1;
+    }
 
     /* empty dark board with a little noise */
     srand(1);
