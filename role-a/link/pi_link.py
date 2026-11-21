@@ -19,8 +19,10 @@ Usage on the Pi:
   python3 pi_link.py --dry-run --show-frames          # ... and print every $TL frame
   python3 pi_link.py --port /dev/ser1 --fixed-cycle 30  # H2 baseline: switch every 30 s, ignore counts
 
-Emergency preemption is not sent yet (field 7 = 0, tag = sixteen 0s): it needs the siren,
-the beacon detection and Ahmed's SPARKNaCl MAC, which come next.
+Emergency preemption: when car_counter reports a flashing light on a road, the Pi proposes
+green for that road's axis at once and sets the emergency fields of $TL (field 7 = 1, direction,
+confidence). The authentication tag is still sixteen 0s until the MAC is agreed with Ahmed
+(SPARKNaCl), so his monitor may reject these requests until then.
 """
 import argparse
 import binascii
@@ -177,8 +179,10 @@ def main():
         policy = MaxPressure(args.min_green, args.max_green)
         print("Policy: max-pressure (min green %.0f s, max green %.0f s)" % (args.min_green, args.max_green))
     last_phase = None
+    last_emergency = None
     counts = {"N": 0, "S": 0, "E": 0, "W": 0}
     counts_time = 0.0
+    emergency = None            # (direction "N"/"E"/"S"/"W", confidence) or None
     seq, active, last_ack = 0, None, time.monotonic()
     link_error = False
     rx_buf = ""
@@ -203,21 +207,46 @@ def main():
                     if msg.get("ready"):
                         counts = {k: int(msg["counts"][k]) for k in "NSEW"}
                         counts_time = now
+                        em = msg.get("emergency") or {}
+                        zone = em.get("zone", "-")
+                        emergency = (zone, int(em.get("conf", 0))) if zone in ("N", "E", "S", "W") else None
                 except (ValueError, KeyError):
                     pass
             if now - counts_time > 2.0:
                 counts = {"N": 0, "S": 0, "E": 0, "W": 0}     # stale vision: report nothing waiting
+                emergency = None
 
             # 2-3. one frame every 100 ms
             if now >= next_send:
                 next_send += 0.1
                 if now - next_send > 0.1:                      # we fell behind: resynchronise
                     next_send = now + 0.1
-                phase = args.fixed_phase if args.fixed_phase is not None else policy.decide(counts, now)
-                frame = build_tl(seq, counts["N"], counts["S"], counts["E"], counts["W"], phase)
+                if args.fixed_phase is not None:
+                    phase = args.fixed_phase
+                elif emergency is not None:
+                    # preemption: green for the emergency vehicle's axis, now
+                    phase = GREEN_NS if emergency[0] in ("N", "S") else GREEN_EW
+                    policy.target, policy.since = phase, now  # resume max-pressure from here afterwards
+                else:
+                    phase = policy.decide(counts, now)
+                if emergency is not None and args.fixed_phase is None:
+                    frame = build_tl(seq, counts["N"], counts["S"], counts["E"], counts["W"], phase,
+                                     emergency=True, direction=emergency[0], confidence=emergency[1])
+                else:
+                    frame = build_tl(seq, counts["N"], counts["S"], counts["E"], counts["W"], phase)
                 if fd is not None:
                     os.write(fd, frame.encode("ascii"))
                 log.writerow(["PI", ms(), "TX", "%05d" % seq, "FRAME", "%02d" % phase, "", "", "", ""])
+                em_now = emergency[0] if emergency is not None else None
+                if em_now != last_emergency:                   # one line when an emergency starts/ends
+                    if em_now is not None:
+                        sys.stdout.write("\n%7.1fs  ** EMERGENCY from %s (confidence %d): preempting **\n"
+                                         % (now - t0, em_now, emergency[1]))
+                        log.writerow(["PI", ms(), "-", "%05d" % seq, "EMERGENCY", "%02d" % phase, "", "",
+                                      "", "dir=%s conf=%d" % emergency])
+                    else:
+                        sys.stdout.write("\n%7.1fs  emergency over, back to normal control\n" % (now - t0))
+                    last_emergency = em_now
                 if phase != last_phase:                        # one clear line per light change
                     ns, ew = counts["N"] + counts["S"], counts["E"] + counts["W"]
                     sys.stdout.write("\n%7.1fs  -> %-9s  (waiting N-S=%d, E-W=%d)\n" % (
