@@ -10,6 +10,23 @@ Every dated decision the project plan calls for, plus any other team decision wo
 **Why:** the reason / context
 **Made by:** who was involved
 ```
+### 2026-11-21 — H4 : pas de partitionnement adaptatif sous QNX 8.0
+**Decision:** H4 est mesurée avec les mécanismes d'isolation de QNX 8 au lieu du partitionnement
+adaptatif : battement de cœur (`pi_link.py`) à priorité 40 FIFO sur le cœur 0 ; inférence
+(`car_counter` et charge artificielle) en ordonnancement sporadique, au plus 60 ms de CPU par
+100 ms, sur les cœurs 1 à 3. Comparaison sans isolation / avec isolation, 3 charges,
+3 répétitions (`role-a/h4/`). Formulation proposée : « l'isolation de l'ordonnancement de QNX 8
+(priorité, budget sporadique, affinité de cœur) borne la gigue du battement de cœur sous charge
+d'inférence ».
+**Why:** `aps` n'existe pas sur le Pi, et la documentation de QNX 8.0 indique que le
+partitionnement adaptatif n'est pas pris en charge dans cette version (le nouvel ordonnanceur
+ne le permet pas ; QNX recommande l'ordonnancement sporadique et les horloges de temps CPU par
+fil). Le plan supposait une version antérieure. La question mesurée reste la même. À confirmer
+avec le superviseur.
+**Made by:** Jessy
+
+---
+
 ### 2026-11-21 — Préemption d'urgence par la vision, gyrophare par règle avec couleur
 **Decision:** La demande de préemption est déclenchée par la vision seule pour l'instant : règle du
 gyrophare (pixels très clairs qui clignotent dans une zone, au moins 3 montées en 3 s, alerte

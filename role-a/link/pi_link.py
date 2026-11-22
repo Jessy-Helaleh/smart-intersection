@@ -30,6 +30,7 @@ import csv
 import json
 import os
 import select
+import signal
 import socket
 import sys
 import time
@@ -145,7 +146,12 @@ PHASE_NAMES = {ALL_RED: "ALL RED", GREEN_NS: "GREEN N-S", GREEN_EW: "GREEN E-W"}
 
 # ---------- Main loop ----------
 
+def _stop_on_term(signum, frame):
+    raise KeyboardInterrupt        # SIGTERM (e.g. from a script) stops cleanly, like Ctrl+C
+
+
 def main():
+    signal.signal(signal.SIGTERM, _stop_on_term)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default="/dev/ser1", help="serial device of the Pi UART")
     ap.add_argument("--baud", type=int, default=115200)
@@ -170,7 +176,8 @@ def main():
     log_file = open(args.log, "w", newline="")
     log = csv.writer(log_file)
     log.writerow(["side", "local_ms", "direction", "seq", "event", "phase_proposed",
-                  "phase_active", "decision", "reason", "raw"])
+                  "phase_active", "decision", "reason", "raw", "t_us"])
+    us = lambda: "%d" % int((time.monotonic() - t0) * 1e6)
 
     if args.fixed_cycle is not None:
         policy = FixedCycle(args.fixed_cycle)
@@ -236,7 +243,7 @@ def main():
                     frame = build_tl(seq, counts["N"], counts["S"], counts["E"], counts["W"], phase)
                 if fd is not None:
                     os.write(fd, frame.encode("ascii"))
-                log.writerow(["PI", ms(), "TX", "%05d" % seq, "FRAME", "%02d" % phase, "", "", "", ""])
+                log.writerow(["PI", ms(), "TX", "%05d" % seq, "FRAME", "%02d" % phase, "", "", "", "", us()])
                 em_now = emergency[0] if emergency is not None else None
                 if em_now != last_emergency:                   # one line when an emergency starts/ends
                     if em_now is not None:
@@ -267,7 +274,8 @@ def main():
 
             # 4. replies
             if fd is not None:
-                r, _, _ = select.select([fd], [], [], 0.01)
+                wait = min(0.01, max(0.0, next_send - time.monotonic()))
+                r, _, _ = select.select([fd], [], [], wait)
                 if r:
                     try:
                         rx_buf += os.read(fd, 512).decode("ascii", "replace")
@@ -291,7 +299,7 @@ def main():
                     link_error = True
                     log.writerow(["PI", ms(), "-", "", "LINK_ERROR", "", "", "", "", ""])
             else:
-                time.sleep(0.01)
+                time.sleep(min(0.01, max(0.0, next_send - time.monotonic())))
 
     except KeyboardInterrupt:
         print("\nStopped.")

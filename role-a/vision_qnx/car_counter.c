@@ -32,6 +32,7 @@
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -460,6 +461,45 @@ static int load_zones(const char* path)
 #ifndef CC_TEST
 /* ---------- Camera ---------- */
 
+/* H4: QNX 8 isolation without adaptive partitioning. If the environment variable SPORADIC is set
+ * to "prio:low:period_ms:budget_ms", the calling thread switches to SCHED_SPORADIC: it runs at
+ * `prio` for at most `budget_ms` of CPU every `period_ms`, then drops to `low` until replenished.
+ * (The `on -p ...s:...` option refuses every valid budget on this image, so we set it ourselves.) */
+static void apply_sporadic_from_env(const char* who)
+{
+    const char* spec = getenv("SPORADIC");
+    if (spec == NULL || *spec == '\0') return;
+    int prio, low, period, budget;
+    if (sscanf(spec, "%d:%d:%d:%d", &prio, &low, &period, &budget) != 4) {
+        fprintf(stderr, "%s: SPORADIC must be prio:low:period_ms:budget_ms\n", who);
+        return;
+    }
+#ifdef SCHED_SPORADIC
+    struct sched_param p;
+    memset(&p, 0, sizeof(p));
+    p.sched_priority = prio;
+    p.sched_ss_low_priority = low;
+    p.sched_ss_max_repl = 10;
+    p.sched_ss_repl_period.tv_sec = period / 1000;
+    p.sched_ss_repl_period.tv_nsec = (long)(period % 1000) * 1000000L;
+    p.sched_ss_init_budget.tv_sec = budget / 1000;
+    p.sched_ss_init_budget.tv_nsec = (long)(budget % 1000) * 1000000L;
+    int e = pthread_setschedparam(pthread_self(), SCHED_SPORADIC, &p);
+    static int announced = 0;
+    if (e != 0)
+        fprintf(stderr, "%s: SCHED_SPORADIC refused: %s\n", who, strerror(e));
+    else if (!announced) {
+        printf("%s: sporadic scheduling, priority %d (then %d), %d ms of CPU per %d ms\n",
+               who, prio, low, budget, period);
+        announced = 1;
+    }
+#else
+    (void)prio; (void)low; (void)period; (void)budget;
+    static int warned = 0;
+    if (!warned) { fprintf(stderr, "%s: SCHED_SPORADIC not available on this system\n", who); warned = 1; }
+#endif
+}
+
 static double now_s(void);
 
 static void on_frame(camera_handle_t handle, camera_buffer_t* buffer, void* arg)
@@ -481,6 +521,7 @@ static void on_frame(camera_handle_t handle, camera_buffer_t* buffer, void* arg)
     uint32_t stride = buffer->framedesc.nv12.stride;
 
     static int frames_seen = 0;
+    if (frames_seen == 0) apply_sporadic_from_env("car_counter (camera thread)");
     frames_seen++;
 
     /* Mean brightness, sampled like QNX's camera_example1 (every 8th pixel). */
@@ -595,6 +636,7 @@ int main(int argc, char* argv[])
     }
     /* Use the camera's configured format (NV12 on the Pi 4), like QNX's camera_example1. */
 
+    apply_sporadic_from_env("car_counter");
     err = camera_start_viewfinder(handle, on_frame, NULL, NULL);
     if (err != CAMERA_EOK) {
         printf("Failed to start camera unit %d: err = %d\n", (int)unit, err);
