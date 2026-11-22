@@ -167,7 +167,14 @@ JSON : `"emergency":{"zone":"W","conf":85}`.
   quand le gyrophare a été éteint.
 - Auto-test ajouté : un point clignotant à ~3 Hz dans E est trouvé ; un point clair fixe dans N
   ne l'est pas ; l'alerte disparaît après l'arrêt du clignotement.
-- Pas encore de vérification de la couleur (rouge ou bleu).
+- **Couleur (plan 7.1, « tache rouge ou bleue »).** Le centre de la DEL est saturé (blanc), donc
+  la couleur est lue dans le halo autour : pixels assez clairs (luminance ≥ 120) dont la
+  chrominance NV12 est nettement rouge (V) ou bleue (U). Le nombre de pixels colorés doit aussi
+  clignoter, ce qui écarte les voitures peintes en rouge ou en rose (couleur fixe). Option `-C` :
+  alerte seulement si le rouge ou le bleu clignotant est confirmé.
+  Résultat sur la maquette : voiture de police sur O → `FLASHING LIGHT on W, colour red+blue`
+  (confiance 100) ; deux voitures sans gyrophare sur S → aucune alerte. Auto-test : halo rouge
+  reconnu comme rouge ; voiture rose fixe ignorée ; lumière blanche clignotante refusée avec `-C`.
 
 ### Préemption d'urgence
 `pi_link.py` lit la zone du gyrophare. Si un véhicule d'urgence est détecté, le Pi propose
@@ -185,6 +192,30 @@ Test de bout en bout sur la maquette (`car_counter` + `pi_link.py --dry-run`) :
 
 **Limite :** l'étiquette d'authentification est encore seize 0 en attendant le MAC convenu
 avec Ahmed (SPARKNaCl). Son moniteur pourra rejeter ces demandes d'ici là.
+
+### H4 : gigue du battement de cœur sous charge (campagne du 21-22 nov.)
+QNX 8.0 n'a plus le partitionnement adaptatif (`aps` absent ; documentation QNX 8.0). Isolation
+utilisée à la place : battement de cœur (`pi_link.py`) à priorité 40 FIFO sur le cœur 0 ;
+`car_counter` (cœur 1) et la charge `cpu_load` (cœurs 2 et 3) en ordonnancement sporadique,
+60 ms de CPU par 100 ms. Problèmes rencontrés et contournés :
+- `on -p 10s:5:10:100:60` refuse tout budget valide (même 6 ms sur 100 ms) → les programmes
+  appellent eux-mêmes `pthread_setschedparam(SCHED_SPORADIC)` (variable `SPORADIC`).
+- `on -R 0xE` / `-R 14` refusé (« Invalid cluster runmask ») → un cœur par programme (`-C`).
+- L'affinité demande les droits root (`su root -c "..."`).
+- Les tâches lancées en arrière-plan par un script ignorent SIGINT → `pi_link.py` s'arrête
+  maintenant proprement sur SIGTERM.
+- `pi_link.py` attend l'instant exact de la trame suivante (avant : vérification toutes les 10 ms,
+  qui ajoutait jusqu'à 10 ms de gigue) et enregistre un horodatage en µs (`t_us`).
+
+Campagne : 2 modes × 3 charges × 3 répétitions × 5 min (`role-a/h4/h4_campaign.sh`), résultats
+dans `data/role-a/H4/` (tableau, figure `h4_jitter.png`, lecture détaillée dans son README).
+- **CPU saturé (4 fils + `car_counter`) :** écart maximal à 100 ms de **13,75 ms sans isolation**
+  contre **0,94 ms avec** ; écart-type 2,65 → 0,085 ms ; EX01 (± 10 ms) violée sans isolation dans
+  les 3 répétitions, jamais avec. **H4 vérifiée sous charge saturante.**
+- **Charge légère ou moyenne :** pas de différence mesurable (moins de ~2 ms dans les deux modes) :
+  avec 4 cœurs, un cœur libre suffit au battement de cœur.
+- `h4_summary.csv` contient aussi une campagne d'essai de 20 s (mêmes noms) : `h4_table.py` ne
+  garde plus que la dernière ligne de chaque exécution.
 
 ### Prochaine étape
 Lundi 23 nov. avec Ahmed :

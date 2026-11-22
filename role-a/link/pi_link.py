@@ -12,6 +12,8 @@ Every 100 ms (10 Hz, EX01) it:
 Phases (Ahmed's list, Nov 2): 0 all-red, 1 green N-S, 2 yellow N-S, 3 green E-W, 4 yellow E-W.
 The Pi only ever proposes 0, 1 or 3. Yellow and all-red are handled by the STM32 monitor.
 
+Every second it also writes the counts and the light to <log>_counts.csv (H2 analysis).
+
 Usage on the Pi:
   python3 pi_link.py --port /dev/ser1                 # real link, counts from car_counter
   python3 pi_link.py --port /dev/ser1 --fixed-phase 1 # wiring test: always propose green N-S
@@ -157,6 +159,9 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--udp", type=int, default=6000, help="port where car_counter sends counts")
     ap.add_argument("--log", default="pi_link_log.csv")
+    ap.add_argument("--counts-log", default=None,
+                    help="CSV with the car counts and the light once per second (H2); "
+                         "default: same name as --log with _counts")
     ap.add_argument("--fixed-phase", type=int, choices=[ALL_RED, GREEN_NS, GREEN_EW],
                     help="always propose this phase (wiring test)")
     ap.add_argument("--dry-run", action="store_true", help="no serial port: show decisions only")
@@ -173,12 +178,18 @@ def main():
     udp.bind(("127.0.0.1", args.udp))
     udp.setblocking(False)
 
+    counts_path = args.counts_log or (os.path.splitext(args.log)[0] + "_counts.csv")
+    counts_file = open(counts_path, "w", newline="")
+    counts_log = csv.writer(counts_file)
+    counts_log.writerow(["t_s", "N", "S", "E", "W", "waiting_NS", "waiting_EW", "phase_proposed",
+                         "phase_active", "emergency", "policy"])
     log_file = open(args.log, "w", newline="")
     log = csv.writer(log_file)
     log.writerow(["side", "local_ms", "direction", "seq", "event", "phase_proposed",
                   "phase_active", "decision", "reason", "raw", "t_us"])
     us = lambda: "%d" % int((time.monotonic() - t0) * 1e6)
 
+    policy_name = "fixed%g" % args.fixed_cycle if args.fixed_cycle is not None else "maxpressure"
     if args.fixed_cycle is not None:
         policy = FixedCycle(args.fixed_cycle)
         print("Policy: fixed cycle, %.0f s per axis (H2 baseline)" % args.fixed_cycle)
@@ -264,6 +275,12 @@ def main():
                 if args.show_frames:
                     print(frame.strip())
                 seq = (seq + 1) % 65536
+                if seq % 10 == 0:                              # once per second: counts for H2
+                    counts_log.writerow(["%.1f" % (now - t0), counts["N"], counts["S"], counts["E"], counts["W"],
+                                         counts["N"] + counts["S"], counts["E"] + counts["W"], phase,
+                                         "" if active is None else active,
+                                         emergency[0] if emergency is not None else "-", policy_name])
+                    counts_file.flush()
                 if seq % 10 == 0:                              # status line once per second
                     sys.stdout.write("\rseq %05d  N=%d S=%d E=%d W=%d  proposed %d  active %s  %s   " % (
                         seq, counts["N"], counts["S"], counts["E"], counts["W"], phase,
@@ -305,6 +322,7 @@ def main():
         print("\nStopped.")
     finally:
         log_file.close()
+        counts_file.close()
         if fd is not None:
             os.close(fd)
 
