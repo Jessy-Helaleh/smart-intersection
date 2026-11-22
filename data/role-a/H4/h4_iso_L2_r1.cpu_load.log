@@ -1,0 +1,4 @@
+cpu_load: sporadic scheduling, priority 10 (then 5), 60 ms of CPU per 100 ms
+cpu_load: 1 busy thread(s) until killed
+cpu_load: sporadic scheduling, priority 10 (then 5), 60 ms of CPU per 100 ms
+cpu_load: 1 busy thread(s) until killed
