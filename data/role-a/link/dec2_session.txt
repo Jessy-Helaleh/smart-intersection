@@ -1,0 +1,187 @@
+[qnxuser@qnxpi ~]$ cp pi_link_log.csv dec2_link.csv
+[qnxuser@qnxpi ~]$ python3 h7_test.py --port /dev/ser1 --rounds 10
+round  1  valid   expected ACC  got REJ          reason 06  9.2 ms
+round  1  forged  expected REJ  got REJ          reason 03  9.7 ms
+round  1  replay  expected REJ  got REJ          reason 03  9.5 ms
+round  2  valid   expected ACC  got REJ          reason 06  11.8 ms
+round  2  forged  expected REJ  got REJ          reason 03  9.1 ms
+round  2  replay  expected REJ  got REJ          reason 03  9.2 ms
+round  3  valid   expected ACC  got REJ          reason 06  9.0 ms
+round  3  forged  expected REJ  got REJ          reason 03  9.5 ms
+round  3  replay  expected REJ  got REJ          reason 03  9.7 ms
+round  4  valid   expected ACC  got REJ          reason 06  9.6 ms
+round  4  forged  expected REJ  got REJ          reason 03  8.9 ms
+round  4  replay  expected REJ  got REJ          reason 03  9.8 ms
+round  5  valid   expected ACC  got REJ          reason 06  11.1 ms
+round  5  forged  expected REJ  got REJ          reason 03  13.3 ms
+round  5  replay  expected REJ  got REJ          reason 03  9.6 ms
+round  6  valid   expected ACC  got REJ          reason 06  9.4 ms
+round  6  forged  expected REJ  got REJ          reason 03  8.8 ms
+round  6  replay  expected REJ  got REJ          reason 03  9.0 ms
+round  7  valid   expected ACC  got REJ          reason 06  8.9 ms
+round  7  forged  expected REJ  got REJ          reason 03  9.2 ms
+round  7  replay  expected REJ  got REJ          reason 03  9.4 ms
+round  8  valid   expected ACC  got REJ          reason 06  9.2 ms
+round  8  forged  expected REJ  got REJ          reason 03  9.5 ms
+round  8  replay  expected REJ  got REJ          reason 03  9.6 ms
+round  9  valid   expected ACC  got REJ          reason 06  9.5 ms
+round  9  forged  expected REJ  got REJ          reason 03  8.9 ms
+round  9  replay  expected REJ  got REJ          reason 03  9.0 ms
+round 10  valid   expected ACC  got REJ          reason 06  8.9 ms
+round 10  forged  expected REJ  got REJ          reason 03  9.2 ms
+round 10  replay  expected REJ  got REJ          reason 03  9.4 ms
+
+20 / 30 as expected. Results in h7_results.csv
+[qnxuser@qnxpi ~]$ python3 h7_test.py --port /dev/ser1 --rounds 10
+round  1  valid   expected ACC  got ACC          reason 00  9.6 ms
+round  1  forged  expected REJ  got REJ          reason 03  11.0 ms
+round  1  replay  expected REJ  got REJ          reason 03  11.1 ms
+round  2  valid   expected ACC  got ACC          reason 00  9.6 ms
+round  2  forged  expected REJ  got REJ          reason 03  13.7 ms
+round  2  replay  expected REJ  got REJ          reason 03  9.3 ms
+round  3  valid   expected ACC  got ACC          reason 00  8.9 ms
+round  3  forged  expected REJ  got REJ          reason 03  9.2 ms
+round  3  replay  expected REJ  got REJ          reason 03  16.2 ms
+round  4  valid   expected ACC  got ACC          reason 00  9.3 ms
+round  4  forged  expected REJ  got REJ          reason 03  9.6 ms
+round  4  replay  expected REJ  got REJ          reason 03  9.8 ms
+round  5  valid   expected ACC  got ACC          reason 00  8.9 ms
+round  5  forged  expected REJ  got REJ          reason 03  9.3 ms
+round  5  replay  expected REJ  got REJ          reason 03  10.4 ms
+round  6  valid   expected ACC  got ACC          reason 00  9.4 ms
+round  6  forged  expected REJ  got REJ          reason 03  9.7 ms
+round  6  replay  expected REJ  got REJ          reason 03  8.9 ms
+round  7  valid   expected ACC  got ACC          reason 00  8.8 ms
+round  7  forged  expected REJ  got REJ          reason 03  9.1 ms
+round  7  replay  expected REJ  got REJ          reason 03  9.3 ms
+round  8  valid   expected ACC  got ACC          reason 00  8.8 ms
+round  8  forged  expected REJ  got REJ          reason 03  9.1 ms
+round  8  replay  expected REJ  got REJ          reason 03  9.3 ms
+round  9  valid   expected ACC  got ACC          reason 00  8.9 ms
+round  9  forged  expected REJ  got REJ          reason 03  9.2 ms
+round  9  replay  expected REJ  got REJ          reason 03  9.3 ms
+round 10  valid   expected ACC  got ACC          reason 00  9.2 ms
+round 10  forged  expected REJ  got REJ          reason 03  9.6 ms
+round 10  replay  expected REJ  got REJ          reason 03  9.8 ms
+
+30 / 30 as expected. Results in h7_results.csv
+[qnxuser@qnxpi ~]$ cp h7_results.csv dec2_h7_results.csv
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   20.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   30.1s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00400  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   40.2s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00500  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   50.2s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00510  N=0 S=0 E=0 W=0  proposed 3  active 2  link OK
+Stopped.
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3_2.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3_2.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   20.1s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   30.1s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00400  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   40.1s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+
+Stopped.
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3_3.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3_3.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   20.1s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   30.2s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00330  N=0 S=0 E=0 W=0  proposed 3  active 0  link OK
+Stopped.
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3_4.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3_4.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   20.1s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   30.2s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00350  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+Stopped.
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3_5.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3_5.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+   20.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   30.1s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00310  N=0 S=0 E=0 W=0  proposed 3  active 2  link OK
+Stopped.
+[qnxuser@qnxpi ~]$ python3 pi_link.py --port /dev/ser1 --fixed-cycle 10 --log dec2_h3_wire.csv
+Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)
+Policy: fixed cycle, 10 s per axis (H2 baseline)
+Sending $TL every 100 ms on /dev/ser1. Ctrl+C to stop. Log: dec2_h3_wire.csv
+
+    0.0s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00100  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   10.0s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00200  N=0 S=0 E=0 W=0  proposed 3  active 3  LINK_ERROR
+   20.1s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00300  N=0 S=0 E=0 W=0  proposed 1  active 3  LINK_ERROR
+   30.2s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00400  N=0 S=0 E=0 W=0  proposed 3  active 3  LINK_ERROR
+   40.3s  -> GREEN N-S  (waiting N-S=0, E-W=0)
+seq 00500  N=0 S=0 E=0 W=0  proposed 1  active 1  link OK
+   50.4s  -> GREEN E-W  (waiting N-S=0, E-W=0)
+seq 00560  N=0 S=0 E=0 W=0  proposed 3  active 3  link OK
+Stopped.
+[qnxuser@qnxpi ~]$ python3 preempt_test.py --port /dev/ser1 --trials 5 --out dec2_h5_preempt.csv
+trial 1  emergency from W: green (phase 3) after 3146 ms   phases: 2 -> 0 -> 3 -> 4 -> 0 -> 1
+trial 2  emergency from W: green (phase 3) after 3141 ms   phases: 2 -> 0 -> 3 -> 4 -> 0 -> 1
+trial 3  emergency from W: green (phase 3) after 3140 ms   phases: 2 -> 0 -> 3 -> 4 -> 0 -> 1
+trial 4  emergency from W: green (phase 3) after 3152 ms   phases: 2 -> 0 -> 3 -> 4 -> 0 -> 1
+trial 5  emergency from W: green (phase 3) after 3150 ms   phases: 2 -> 0 -> 3 -> 4 -> 0 -> 1
+
+5 / 5 trials reached the emergency green; mean 3146 ms, max 3152 ms. Log: dec2_h5_preempt.csv
+[qnxuser@qnxpi ~]$ python3 preempt_test.py --port /dev/ser1 --trials 5 --dir N --out dec2_h5_preempt_N.csv
+trial 1  emergency from N: phase 1 NOT reached in 6 s   phases: 3 -> 0 -> 3
+trial 2  emergency from N: phase 1 NOT reached in 6 s   phases: 3 -> 0 -> 3
+trial 3  emergency from N: phase 1 NOT reached in 6 s   phases: 3 -> 0 -> 3
+trial 4  emergency from N: phase 1 NOT reached in 6 s   phases: 3 -> 0 -> 3
+trial 5  emergency from N: phase 1 NOT reached in 6 s   phases: 3 -> 0 -> 3
+
+No trial reached the emergency green. Log: dec2_h5_preempt_N.csv
+[qnxuser@qnxpi ~]$ cp dec2_h5_preempt_N.csv dec2_h5_preempt_N_bug.csv
+[qnxuser@qnxpi ~]$ python3 preempt_test.py --port /dev/ser1 --trials 5 --dir N --out dec2_h5_preempt_N.csv
+trial 1  emergency from N: green (phase 1) after 3148 ms   phases: 4 -> 0 -> 1 -> 2 -> 0 -> 3
+trial 2  emergency from N: green (phase 1) after 3149 ms   phases: 4 -> 0 -> 1 -> 2 -> 0 -> 3
+trial 3  emergency from N: green (phase 1) after 3147 ms   phases: 4 -> 0 -> 1 -> 2 -> 0 -> 3
+trial 4  emergency from N: green (phase 1) after 3150 ms   phases: 4 -> 0 -> 1 -> 2 -> 0 -> 3
+trial 5  emergency from N: green (phase 1) after 3153 ms   phases: 4 -> 0 -> 1 -> 2 -> 0 -> 3
+
+5 / 5 trials reached the emergency green; mean 3149 ms, max 3153 ms. Log: dec2_h5_preempt_N.csv
