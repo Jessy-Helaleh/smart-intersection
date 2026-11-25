@@ -23,11 +23,17 @@ Usage on the Pi:
 
 Emergency preemption: when car_counter reports a flashing light on a road, the Pi proposes
 green for that road's axis at once and sets the emergency fields of $TL (field 7 = 1, direction,
-confidence). The authentication tag is still sixteen 0s until the MAC is agreed with Ahmed
-(SPARKNaCl), so his monitor may reject these requests until then.
+confidence) and the authentication tag (P6, H7):
+  tag = first 8 bytes of HMAC-SHA-256(key, signed), as 16 uppercase hex characters, where
+  signed = the ASCII characters between '$' and the tag, i.e. "TL,1,SSSSS,NN,SS,EE,WW,1,D,CCC,PP,"
+  (sequence number included, so a replayed frame is caught by the STM32's increasing-seq check).
+  HMAC-SHA-256 is what SPARKNaCl.MAC provides on the STM32 side. Demo key: --mac-key (64 hex chars)
+  or the file mac_key.txt next to this script. Frames without an emergency keep a zero tag.
 """
 import argparse
 import binascii
+import hashlib
+import hmac
 import csv
 import json
 import os
@@ -49,14 +55,25 @@ def crc16(text):
     return "%04X" % binascii.crc_hqx(text.encode("ascii"), 0xFFFF)
 
 
-def build_tl(seq, n, s, e, w, phase, emergency=False, direction="-", confidence=0, tag=ZERO_TAG):
+MAC_KEY = None    # bytes, set in main() from --mac-key or mac_key.txt
+
+
+def mac_tag(signed, key):
+    """First 8 bytes of HMAC-SHA-256(key, signed) as 16 uppercase hex characters."""
+    return hmac.new(key, signed.encode("ascii"), hashlib.sha256).hexdigest()[:16].upper()
+
+
+def build_tl(seq, n, s, e, w, phase, emergency=False, direction="-", confidence=0, tag=None):
     """Build one 57-byte $TL frame, newline included. Note the order: N, S, E, W."""
     clamp = lambda v: max(0, min(99, int(v)))
     if not emergency:
         direction, confidence, tag = "-", 0, ZERO_TAG
-    body = "TL,1,%05d,%02d,%02d,%02d,%02d,%d,%s,%03d,%02d,%s" % (
-        seq % 65536, clamp(n), clamp(s), clamp(e), clamp(w),
-        1 if emergency else 0, direction, confidence, phase, tag)
+    signed = "TL,1,%05d,%02d,%02d,%02d,%02d,%d,%s,%03d,%02d," % (
+        seq % 65536, clamp(n), clamp(s), clamp(e), clamp(w), 1 if emergency else 0, direction,
+        confidence, phase)
+    if tag is None:
+        tag = mac_tag(signed, MAC_KEY) if (emergency and MAC_KEY) else ZERO_TAG
+    body = signed + tag
     frame = "$%s*%s\n" % (body, crc16(body))
     assert len(frame) == TL_LEN, len(frame)
     return frame
@@ -165,12 +182,27 @@ def main():
     ap.add_argument("--fixed-phase", type=int, choices=[ALL_RED, GREEN_NS, GREEN_EW],
                     help="always propose this phase (wiring test)")
     ap.add_argument("--dry-run", action="store_true", help="no serial port: show decisions only")
+    ap.add_argument("--mac-key", default=None, metavar="HEX64",
+                    help="demo key for the emergency tag (32 bytes as 64 hex chars); default: mac_key.txt")
     ap.add_argument("--show-frames", action="store_true", help="print every $TL frame")
     ap.add_argument("--fixed-cycle", type=float, default=None, metavar="SECONDS",
                     help="H2 baseline: alternate N-S / E-W every SECONDS, ignoring the counts")
     ap.add_argument("--min-green", type=float, default=5.0)
     ap.add_argument("--max-green", type=float, default=30.0)
     args = ap.parse_args()
+    global MAC_KEY
+    key_hex = args.mac_key
+    if key_hex is None:
+        key_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac_key.txt")
+        if os.path.exists(key_file):
+            key_hex = open(key_file).read().strip()
+    if key_hex:
+        MAC_KEY = bytes.fromhex(key_hex)
+        if len(MAC_KEY) != 32:
+            raise SystemExit("--mac-key must be 32 bytes (64 hex characters)")
+        print("Emergency tags: HMAC-SHA-256, first 8 bytes (key loaded)")
+    else:
+        print("Emergency tags: none (no key): the STM32 will reject emergency requests")
 
     fd = None if args.dry_run else open_serial(args.port, args.baud)
 
