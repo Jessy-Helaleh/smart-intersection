@@ -18,10 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "cmsis_os.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,17 +44,51 @@
 
 COM_InitTypeDef BspCOMInit;
 
+UART_HandleTypeDef huart2;
 UART_HandleTypeDef huart3;
 
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .priority = (osPriority_t) osPriorityNormal,
+  .stack_size = 512 * 4
+};
 /* USER CODE BEGIN PV */
-uint8_t rx_byte;
-volatile uint8_t received_command = 0;
 #define TL_FRAME_SIZE 57
 
-uint8_t tl_frame[TL_FRAME_SIZE];
+uint8_t rx_byte;
 
 volatile uint8_t tl_frame_ready = 0;
 volatile uint8_t tl_index = 0;
+
+uint8_t tl_frame[TL_FRAME_SIZE];
+volatile uint16_t debug_crc_result = 0;
+volatile uint8_t debug_crc_passed = 0;
+volatile uint32_t debug_received_count = 0;
+static uint16_t last_sequence = 0;
+static uint8_t sequence_initialized = 0;
+static uint8_t requested_phase = 0;
+#define DEMO_YELLOW_MS  2000U
+#define DEMO_ALL_RED_MS 1000U
+
+static uint32_t phase_start_ms = 0;
+static volatile uint8_t simulated_phase = 0;
+#define LINK_TIMEOUT_MS 300U
+#define RECOVERY_FRAMES 10U
+
+static uint32_t last_valid_frame_ms = 0;
+static volatile uint8_t safe_mode = 1;
+static volatile uint8_t recovery_count = 0;
+#define FLASH_INTERVAL_MS 500U
+#define AUDIT_CAPACITY 32U
+
+static volatile uint8_t simulated_red_on = 1;
+static volatile uint8_t rx_invalid = 0;
+static uint32_t last_flash_ms = 0;
+
+static char audit_log[AUDIT_CAPACITY][100];
+static volatile uint32_t audit_count = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -61,6 +96,9 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_ICACHE_Init(void);
 static void MX_USART3_UART_Init(void);
+static void MX_USART2_UART_Init(void);
+void StartDefaultTask(void *argument);
+
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -145,6 +183,349 @@ void UpdateIntersectionLEDs(void)
             break;
     }
 }
+uint16_t CalculateCRC16(const uint8_t *data, uint16_t length)
+{
+    uint16_t crc = 0xFFFF;
+
+    for (uint16_t i = 0; i < length; i++)
+    {
+        crc ^= ((uint16_t)data[i] << 8);
+
+        for (uint8_t bit = 0; bit < 8; bit++)
+        {
+            if (crc & 0x8000)
+            {
+                crc = (crc << 1) ^ 0x1021;
+            }
+            else
+            {
+                crc = crc << 1;
+            }
+        }
+    }
+
+    return crc;
+}
+int HexValue(uint8_t c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+
+    return -1;
+}
+static int ReadNumber(const uint8_t *data, uint8_t length)
+{
+    int value = 0;
+
+    for (uint8_t i = 0; i < length; i++)
+    {
+        if (data[i] < '0' || data[i] > '9')
+            return -1;
+
+        value = value * 10 + (data[i] - '0');
+    }
+
+    return value;
+}
+
+int ValidateTLFrame(const uint8_t *frame)
+{
+    // Check message start, version and end
+    if (frame[0] != '$' ||
+        frame[1] != 'T' ||
+        frame[2] != 'L' ||
+        frame[4] != '1' ||
+        frame[51] != '*' ||
+        frame[56] != '\n')
+    {
+        return 0;
+    }
+
+    // Check comma positions
+    const uint8_t commas[] = {
+        3, 5, 11, 14, 17, 20, 23, 25, 27, 31, 34
+    };
+
+    for (uint8_t i = 0; i < sizeof(commas); i++)
+    {
+        if (frame[commas[i]] != ',')
+            return 0;
+    }
+
+    // Read the received 4-digit hexadecimal CRC
+    uint16_t received_crc = 0;
+
+    for (uint8_t i = 52; i <= 55; i++)
+    {
+        int value = HexValue(frame[i]);
+
+        if (value < 0)
+            return 0;
+
+        received_crc = (received_crc << 4) | value;
+    }
+
+    // Calculate CRC over bytes 1 through 50
+    uint16_t calculated_crc = CalculateCRC16(frame + 1, 50);
+
+    if (received_crc != calculated_crc)
+        return 0;
+
+    // Sequence number
+    int seq = ReadNumber(frame + 6, 5);
+
+    if (seq < 0 || seq > 65535)
+        return 0;
+
+    // Vehicle counts
+    if (ReadNumber(frame + 12, 2) < 0 ||
+        ReadNumber(frame + 15, 2) < 0 ||
+        ReadNumber(frame + 18, 2) < 0 ||
+        ReadNumber(frame + 21, 2) < 0)
+        return 0;
+
+    // Emergency flag
+    if (frame[24] != '0' && frame[24] != '1')
+        return 0;
+
+    // Confidence
+    int confidence = ReadNumber(frame + 28, 3);
+
+    if (confidence < 0 || confidence > 100)
+        return 0;
+
+    // Emergency direction
+    if (frame[24] == '1')
+    {
+        if (frame[26] != 'N' &&
+            frame[26] != 'S' &&
+            frame[26] != 'E' &&
+            frame[26] != 'W')
+            return 0;
+    }
+    else
+    {
+        if (frame[26] != '-' || confidence != 0)
+            return 0;
+    }
+
+    // Proposed phase
+    int phase = ReadNumber(frame + 32, 2);
+
+    if (phase != 0 && phase != 1 && phase != 3)
+        return 0;
+
+    // Authentication tag format
+    for (uint8_t i = 35; i <= 50; i++)
+    {
+        if (HexValue(frame[i]) < 0)
+            return 0;
+
+        if (frame[24] == '0' && frame[i] != '0')
+            return 0;
+    }
+
+    return 1;
+}
+static uint8_t IsFreshSequence(uint16_t seq)
+{
+    if (!sequence_initialized)
+    {
+        last_sequence = seq;
+        sequence_initialized = 1;
+        return 1;
+    }
+
+    uint16_t delta = (uint16_t)(seq - last_sequence);
+
+    if (delta == 0 || delta >= 32768)
+        return 0;
+
+    last_sequence = seq;
+    return 1;
+}
+static uint8_t ProcessPhaseRequest(const uint8_t *frame)
+{
+    // Reject emergency requests until MAC is implemented
+    if (frame[24] == '1')
+        return 3;
+
+    int phase = ReadNumber(frame + 32, 2);
+
+    if (phase != 0 && phase != 1 && phase != 3)
+        return 99;
+
+    requested_phase = (uint8_t)phase;
+
+    return 0;
+}
+static void UpdateSimulatedPhase(uint32_t now)
+{
+    uint32_t elapsed = now - phase_start_ms;
+    uint8_t next = simulated_phase;
+
+    switch (simulated_phase)
+    {
+        case 0:
+            if (elapsed >= DEMO_ALL_RED_MS)
+                next = requested_phase;
+            break;
+
+        case 1:
+            if (requested_phase != 1)
+                next = 2;
+            break;
+
+        case 2:
+            if (elapsed >= DEMO_YELLOW_MS)
+                next = 0;
+            break;
+
+        case 3:
+            if (requested_phase != 3)
+                next = 4;
+            break;
+
+        case 4:
+            if (elapsed >= DEMO_YELLOW_MS)
+                next = 0;
+            break;
+
+        default:
+            next = 0;
+            break;
+    }
+
+    if (next != simulated_phase)
+    {
+        simulated_phase = next;
+        phase_start_ms = now;
+    }
+}
+static void CheckLinkTimeout(uint32_t now)
+{
+    if (now - last_valid_frame_ms >= LINK_TIMEOUT_MS)
+    {
+        safe_mode = 1;
+        recovery_count = 0;
+        requested_phase = 0;
+        simulated_phase = 0;
+        phase_start_ms = now;
+        sequence_initialized = 0;   /* FIX 1: the Pi restarted (seq back to 0) -> resync on its next frame */
+    }
+}
+
+static void RegisterValidFrame(uint32_t now)
+{
+    last_valid_frame_ms = now;
+
+    if (safe_mode)
+    {
+        recovery_count++;
+
+        if (recovery_count >= RECOVERY_FRAMES)
+        {
+            safe_mode = 0;
+            recovery_count = 0;
+            requested_phase = 0;
+            simulated_phase = 0;
+            phase_start_ms = now;
+        }
+    }
+}
+
+static void RegisterInvalidFrame(void)
+{
+    if (safe_mode)
+    {
+        recovery_count = 0;
+    }
+}
+
+static void UpdateSafeSimulation(uint32_t now)
+{
+    if (safe_mode)
+    {
+        simulated_phase = 0;
+
+        if (now - last_flash_ms >= FLASH_INTERVAL_MS)
+        {
+            simulated_red_on = !simulated_red_on;
+            last_flash_ms = now;
+        }
+    }
+    else
+    {
+        simulated_red_on = 1;
+    }
+}
+static void LogAudit(const uint8_t *frame,
+                     const char *event,
+                     const char *decision,
+                     uint8_t reason)
+{
+    uint32_t index = audit_count % AUDIT_CAPACITY;
+
+    snprintf(
+        audit_log[index],
+        sizeof(audit_log[index]),
+        "STM,%08lu,RX,%.5s,%s,%.2s,%02u,%s,%02u,",
+        (unsigned long)(osKernelGetTickCount() % 100000000UL),
+        (const char *)(frame + 6),
+        event,
+        (const char *)(frame + 32),
+        (unsigned int)intersectionState,
+        decision,
+        (unsigned int)reason
+    );
+
+    audit_count++;
+}
+static void SendACK(const uint8_t *frame,
+                    uint8_t phase,
+                    const char *decision,
+                    uint8_t reason)
+{
+    char ack[38];
+
+    uint32_t tick = osKernelGetTickCount() % 100000000UL;
+
+    int length = snprintf(
+        ack, sizeof(ack),
+        "$ACK,1,%.5s,%02u,%s,%02u,%08lu",
+        (const char *)(frame + 6),
+        (unsigned int)phase,
+        decision,
+        (unsigned int)reason,
+        (unsigned long)tick
+    );
+
+    if (length != 31)
+        return;
+
+    uint16_t crc = CalculateCRC16(
+        (const uint8_t *)(ack + 1), 30
+    );
+
+    int suffix = snprintf(
+        ack + 31, sizeof(ack) - 31,
+        "*%04X\n",
+        (unsigned int)crc
+    );
+
+    if (suffix != 6)
+        return;
+
+    HAL_UART_Transmit(
+        &huart2,
+        (uint8_t *)ack,
+        37,
+        20
+    );
+}
 /* USER CODE END 0 */
 
 /**
@@ -178,16 +559,52 @@ int main(void)
   MX_GPIO_Init();
   MX_ICACHE_Init();
   MX_USART3_UART_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  uint8_t startup_msg[] = "STM32_UART_READY\r\n";
+  HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+  //uint8_t startup_msg[] = "STM32_UART_READY";
 
-  HAL_UART_Transmit(
-      &huart3,
-      startup_msg,
-      sizeof(startup_msg) - 1,
-      100
-  );
+ /* HAL_UART_Transmit(&huart2, startup_msg,
+                    sizeof(startup_msg) - 1, 100); */
+  const uint8_t test_frame[] =
+      "$TL,1,00042,03,01,00,02,0,-,000,03,0000000000000000";
+
+  debug_crc_result = CalculateCRC16(test_frame + 1, 50);
+
+  debug_crc_passed = (debug_crc_result == 0xD163);
+ // __NOP();  // Breakpoint here
   /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();
+
+  /* USER CODE BEGIN RTOS_MUTEX */
+  /* add mutexes, ... */
+  /* USER CODE END RTOS_MUTEX */
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
+  /* add semaphores, ... */
+  /* USER CODE END RTOS_SEMAPHORES */
+
+  /* USER CODE BEGIN RTOS_TIMERS */
+  /* start timers, add new ones, ... */
+  /* USER CODE END RTOS_TIMERS */
+
+  /* USER CODE BEGIN RTOS_QUEUES */
+  /* add queues, ... */
+  /* USER CODE END RTOS_QUEUES */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  /* add threads, ... */
+  /* USER CODE END RTOS_THREADS */
+
+  /* USER CODE BEGIN RTOS_EVENTS */
+  /* add events, ... */
+  /* USER CODE END RTOS_EVENTS */
 
   /* Initialize leds */
   BSP_LED_Init(LED_GREEN);
@@ -207,141 +624,20 @@ int main(void)
   {
     Error_Handler();
   }
-  HAL_UART_Receive_IT(&huart3, &rx_byte, 1);
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
+
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  // Keep the traffic-light GPIO outputs
-	    UpdateIntersectionLEDs();
 
-	    // UART test: a complete 57-byte buffer was received
-	    if (tl_frame_ready == 1)
-	    {
-	        BSP_LED_Toggle(LED_GREEN);
 
-	        // Temporary UART test response
-	        uint8_t test_reply[] = "STM32_RECEIVED\r\n";
-
-	        HAL_UART_Transmit(
-	            &huart3,
-	            test_reply,
-	            sizeof(test_reply) - 1,
-	            100
-	        );
-
-	        tl_frame_ready = 0;
-	    }
-	    static uint32_t lastBlink = 0;
-
-	    if (HAL_GetTick() - lastBlink >= 1000)
-	    {
-	        lastBlink = HAL_GetTick();
-	        BSP_LED_Toggle(LED_BLUE);
-	    }
-	    HAL_Delay(10);
-//	  if (received_command != 0)
-//	  {
-//	      uint8_t command;
-//
-//	      __disable_irq();
-//	      command = received_command;
-//	      received_command = 0;
-//	      __enable_irq();
-//
-//	      switch (command)
-//	      {
-//	          case 'N':
-//	              intersectionState = NS_GREEN;
-//	              break;
-//
-//	          case 'E':
-//	              intersectionState = EW_GREEN;
-//	              break;
-//
-//	          case 'A':
-//	              intersectionState = ALL_RED;
-//	              break;
-//
-//	          default:
-//	              break;
-//	      }
-//
-//	      intersectionStartTime = HAL_GetTick();
-//	  }
-//      uint32_t currentTime = HAL_GetTick();
-//
-//      if (currentTime - intersectionStartTime >= intersectionDuration)
-//      {
-//          intersectionStartTime = currentTime;
-//
-//          switch (intersectionState)
-//          {
-//              case ALL_RED:
-//                  if (nextDirectionNS)
-//                  {
-//                      intersectionState = NS_GREEN;
-//                  }
-//                  else
-//                  {
-//                      intersectionState = EW_GREEN;
-//                  }
-//                  intersectionDuration = 5000;
-//                  break;
-//
-//              case NS_GREEN:
-//                  intersectionState = NS_YELLOW;
-//                  intersectionDuration = 2000;
-//                  break;
-//
-//              case NS_YELLOW:
-//                  intersectionState = ALL_RED;
-//                  intersectionDuration = 2000;
-//                  nextDirectionNS = 0;
-//                  break;
-//
-//              case EW_GREEN:
-//                  intersectionState = EW_YELLOW;
-//                  intersectionDuration = 2000;
-//                  break;
-//
-//              case EW_YELLOW:
-//                  intersectionState = ALL_RED;
-//                  intersectionDuration = 2000;
-//                  nextDirectionNS = 1;
-//                  break;
-//
-//              default:
-//                  intersectionState = ALL_RED;
-//                  intersectionDuration = 2000;
-//                  break;
-//          }
-//      }
-
-//      UpdateIntersectionLEDs();
-//      BSP_LED_Off(LED_GREEN);
-//      BSP_LED_Off(LED_BLUE);
-//      BSP_LED_Off(LED_RED);
-//
-//      if (intersectionState == ALL_RED)
-//      {
-//          BSP_LED_On(LED_RED);
-//      }
-//      else if (intersectionState == NS_GREEN ||
-//               intersectionState == EW_GREEN)
-//      {
-//          BSP_LED_On(LED_GREEN);
-//      }
-//      else
-//      {
-//          BSP_LED_On(LED_BLUE);
-//      }
-
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
 }
@@ -429,6 +725,54 @@ static void MX_ICACHE_Init(void)
 }
 
 /**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart2.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart2.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart2.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart2, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart2, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+
+  /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
   * @brief USART3 Initialization Function
   * @param None
   * @retval None
@@ -493,6 +837,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOE, NORTH_RED_Pin|NORTH_YELLOW_Pin|NORTH_GREEN_Pin|SOUTH_RED_Pin
@@ -518,24 +863,197 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART3)
+    if (huart->Instance == USART2)
     {
         if (tl_frame_ready == 0)
         {
-            tl_frame[tl_index] = rx_byte;
-            tl_index++;
-
-            if (tl_index >= TL_FRAME_SIZE)
+            if (rx_byte == '$')
             {
+                if (tl_index != 0)
+                    rx_invalid = 1;
+
                 tl_index = 0;
-                tl_frame_ready = 1;
+                tl_frame[tl_index++] = rx_byte;
+            }
+            else if (tl_index != 0)
+            {
+                tl_frame[tl_index++] = rx_byte;
+
+                if (tl_index == TL_FRAME_SIZE)
+                {
+                    if (rx_byte == '\n')
+                        tl_frame_ready = 1;
+                    else
+                        rx_invalid = 1;
+
+                    tl_index = 0;
+                }
+                else if (rx_byte == '\n')
+                {
+                    rx_invalid = 1;
+                    tl_index = 0;
+                }
+            }
+        }
+        else
+        {
+            rx_invalid = 1;
+        }
+
+        HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+    }
+}
+/* FIX 4: after a UART error (e.g. overrun while paused in the debugger) HAL stops receiving.
+   Restart reception so the link can never go silent forever. */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2)
+    {
+        tl_index = 0;
+        rx_invalid = 1;
+        HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+    }
+}
+
+#define NORTH_ALL  (NORTH_RED_Pin | NORTH_YELLOW_Pin | NORTH_GREEN_Pin)
+#define EAST_ALL   (EAST_RED_Pin  | EAST_YELLOW_Pin  | EAST_GREEN_Pin)
+
+#define GREEN_MS     8000
+#define YELLOW_MS    2000
+#define ALL_RED_MS   1000
+
+
+/* USER CODE END 4 */
+
+/* USER CODE BEGIN Header_StartDefaultTask */
+/**
+  * @brief  Function implementing the defaultTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+    /* USER CODE BEGIN 5 */
+
+    intersectionState = ALL_RED;
+    UpdateIntersectionLEDs();
+
+    last_valid_frame_ms = osKernelGetTickCount();
+    phase_start_ms = osKernelGetTickCount();
+
+    for (;;)
+    {
+        uint32_t now = osKernelGetTickCount();
+
+        CheckLinkTimeout(now);
+
+        if (rx_invalid)
+        {
+            rx_invalid = 0;
+            RegisterInvalidFrame();
+        }
+
+        if (tl_frame_ready == 1)
+        {
+            if (ValidateTLFrame(tl_frame))
+            {
+                uint16_t seq =
+                    (uint16_t)ReadNumber(tl_frame + 6, 5);
+
+                if (IsFreshSequence(seq))
+                {
+                    debug_received_count++;
+                    BSP_LED_Toggle(LED_GREEN);
+
+                    if (tl_frame[24] == '1')
+                    {
+                        RegisterInvalidFrame();
+
+                        SendACK(tl_frame, 0, "REJ", 3);
+                        LogAudit(tl_frame, "REJECT", "REJ", 3);
+                    }
+                    else
+                    {
+                        RegisterValidFrame(now);
+
+                        if (safe_mode)
+                        {
+                            SendACK(tl_frame, 0, "REJ", 6);
+                            LogAudit(tl_frame, "REJECT", "REJ", 6);
+                        }
+                        else
+                        {
+                            ProcessPhaseRequest(tl_frame);
+                            UpdateSimulatedPhase(now);
+
+                            /* FIX 2: accept and report the phase really shown */
+                            SendACK(tl_frame, simulated_phase, "ACC", 0);
+                            LogAudit(tl_frame, "ACCEPT", "ACC", 0);
+                        }
+                    }
+                }
+                else
+                {
+                    RegisterInvalidFrame();
+                    LogAudit(tl_frame, "DROP_STALE", "---", 99);
+                }
+            }
+            else
+            {
+                RegisterInvalidFrame();
+                LogAudit(tl_frame, "DROP_INVALID", "---", 99);
+            }
+
+            tl_frame_ready = 0;
+        }
+
+        if (!safe_mode)
+        {
+            UpdateSimulatedPhase(osKernelGetTickCount());
+        }
+
+        UpdateSafeSimulation(osKernelGetTickCount());
+
+        /* FIX 3: drive the real LEDs (only when something changes) */
+        {
+            static int shown = -1;
+            int want = safe_mode ? (simulated_red_on ? 100 : 101) : (int)simulated_phase;
+
+            if (want != shown)
+            {
+                shown = want;
+
+                if (safe_mode)
+                {
+                    /* link down or not yet recovered: all reds flashing */
+                    HAL_GPIO_WritePin(GPIOE,
+                        NORTH_RED_Pin | NORTH_YELLOW_Pin | NORTH_GREEN_Pin |
+                        SOUTH_RED_Pin | SOUTH_YELLOW_Pin | SOUTH_GREEN_Pin |
+                        EAST_RED_Pin | EAST_YELLOW_Pin | EAST_GREEN_Pin |
+                        WEST_RED_Pin | WEST_YELLOW_Pin | WEST_GREEN_Pin,
+                        GPIO_PIN_RESET);
+
+                    if (simulated_red_on)
+                        HAL_GPIO_WritePin(GPIOE,
+                            NORTH_RED_Pin | SOUTH_RED_Pin | EAST_RED_Pin | WEST_RED_Pin,
+                            GPIO_PIN_SET);
+                }
+                else
+                {
+                    /* phase numbers match: 0 all red, 1 NS green, 2 NS yellow, 3 EW green, 4 EW yellow */
+                    intersectionState = (IntersectionState)simulated_phase;
+                    UpdateIntersectionLEDs();
+                }
             }
         }
 
-        HAL_UART_Receive_IT(&huart3, &rx_byte, 1);
+        osDelay(1);
     }
+
+    /* USER CODE END 5 */
 }
-/* USER CODE END 4 */
+
 
 /**
   * @brief  This function is executed in case of error occurrence.
