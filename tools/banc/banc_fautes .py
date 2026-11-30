@@ -278,8 +278,12 @@ def attendre(lien, duree):
         time.sleep(0.002)
 
 
+# Code de raison envoyé par le STM32 en mode sécurité (option --raison-securite).
+RAISON_SECURITE = "06"
+
+
 def est_securite(a):
-    return a["decision"] == "SAF" or (a["decision"] == "REJ" and a["raison"] == "06")
+    return a["decision"] == "SAF" or (a["decision"] == "REJ" and a["raison"] == RAISON_SECURITE)
 
 
 # ---------- Analyse des phases ----------
@@ -335,7 +339,7 @@ def sc_silence(lien, cfg, res):
             res.ajouter("silence", "%d ms" % d, "EX02", "ACC (pas de mode sécurité)", obtenu,
                         premiere is not None and premiere["decision"] == "ACC")
             continue
-        res.ajouter("silence", "%d ms" % d, "EX02, P7", "SAF ou REJ 06 (mode sécurité)", obtenu,
+        res.ajouter("silence", "%d ms" % d, "EX02, P7", "SAF ou REJ %s (mode sécurité)" % RAISON_SECURITE, obtenu,
                     premiere is not None and est_securite(premiere))
         n = None
         for i, s in enumerate(range(s0, lien.seq)):
@@ -583,7 +587,8 @@ def main():
     p.add_argument("--port", required=True, help="port série (ex. COM5, /dev/ttyACM0) ou faux")
     p.add_argument("--scenarios", default="silence,inondation,conflit,jaune-saute,urgence,rejeu-tour",
                    help="liste séparée par des virgules")
-    p.add_argument("--jaune-min", type=float, default=3.0, help="jaune minimum en s (défaut 3)")
+    p.add_argument("--jaune-min", type=float, default=2.0,
+                   help="jaune minimum en s (défaut 2, la valeur d'Ahmed depuis le 25 nov.)")
     p.add_argument("--tout-rouge-min", type=float, default=1.0, help="tout-rouge minimum en s (défaut 1)")
     p.add_argument("--silences", default="200,280,320,500,1000",
                    help="durées de silence testées, en ms")
@@ -595,12 +600,16 @@ def main():
                    help="nombre de répétitions de toute la liste de scénarios")
     p.add_argument("--graine", type=int, default=None,
                    help="graine pour mélanger l'ordre des scénarios à chaque tour")
+    p.add_argument("--raison-securite", default="06",
+                   help="code de raison du STM32 en mode sécurité, sur 2 chiffres (défaut 06)")
     p.add_argument("--dossier", default="resultats", help="dossier des résultats")
     p.add_argument("--v2", action="store_true",
                    help="étiquettes du protocole v2 (avec l'époque), aussi pour le faux STM32")
     p.add_argument("--bug", choices=["saute-jaune", "pas-de-securite", "pas-de-resync"],
                    help="avec --port faux : ajoute une faute au faux STM32")
     cfg = p.parse_args()
+    global RAISON_SECURITE
+    RAISON_SECURITE = "%02d" % int(cfg.raison_securite)
     cfg.silences = [int(x) for x in cfg.silences.split(",")]
     choisis = [s.strip() for s in cfg.scenarios.split(",")]
     for s in choisis:
@@ -618,7 +627,7 @@ def main():
     os.makedirs(dossier, exist_ok=True)
     with open(os.path.join(dossier, "config.json"), "w") as f:
         json.dump({"port": cfg.port, "scenarios": choisis, "v2": cfg.v2, "bug": cfg.bug,
-                   "jaune_min": cfg.jaune_min, "tout_rouge_min": cfg.tout_rouge_min,
+                   "jaune_min": cfg.jaune_min, "raison_securite": RAISON_SECURITE, "tout_rouge_min": cfg.tout_rouge_min,
                    "silences": cfg.silences, "charge": cfg.charge, "tours": cfg.tours,
                    "graine": cfg.graine, "debut": time.strftime("%Y-%m-%d %H:%M:%S")},
                   f, indent=2, ensure_ascii=False)
