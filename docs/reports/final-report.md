@@ -2,7 +2,9 @@
 
 CSI4900 – Honours Project
 Jessy Helaleh, Ahmed, Daniella Phemba Disonama
-Draft of November 10 (structure, introduction, related work, architecture, threats to validity)
+Draft of December 6 (results of the November 25 and December 2 sessions added; H2 and H6 still to complete)
+
+English translation of `rapport-final.md`, which is the version to hand in (the presentation is in French).
 
 Final report: 12 to 15 pages. Sections marked "To write" will be written after the experiment campaigns, or by the role in charge.
 
@@ -12,8 +14,8 @@ Final report: 12 to 15 pages. Sections marked "To write" will be written after t
 2. Related work (written)
 3. System architecture (draft written, 3.2 and 3.3 to be reviewed by Jessy and Ahmed)
 4. Formal verification of the monitor with SPARK (Ahmed, about 2 pages)
-5. Experimental method: fault-injection harness, traffic profiles, experiment plan (about 1.5 pages)
-6. Results: one subsection and one figure per hypothesis, H1 to H8 (about 3 pages)
+5. Experimental method: test sessions, tools and logs (short version written)
+6. Results: one subsection per hypothesis, H1 to H7 (written for H3, H4, H5 and H7; H2 and H6 to complete)
 7. Threats to validity (written)
 8. Limitations and future work (about 0.5 page)
 9. Conclusion (about 0.5 page)
@@ -77,7 +79,7 @@ The Pi runs QNX SDP 8. The camera is used to count the cars waiting on each appr
 
 To choose which phase to propose, we tested a "max-pressure" controller in SUMO, which gives the green to the most loaded queues. It cuts the average waiting time by about 60% compared to a fixed cycle.
 
-Current status: the Pi sends protocol frames every 100 ms and reads the STM32's replies. The camera and microphone are not yet supported under QNX (we are waiting for the Camera Module 3), and for now the Pi always sends "no emergency".
+Current status (December 6): the camera works under QNX and counts the cars on each approach (section 6.9). The Pi runs a fixed cycle or max-pressure, sends authenticated emergency requests, and logs every frame and reply. The siren classifier is trained (mean recall 0.75 on UrbanSound8K) but was not yet used in the trials on the model.
 
 ### 3.3 STM32 and monitor (role B)
 
@@ -88,9 +90,9 @@ The STM32 is a NUCLEO-L552ZE-Q board, programmed in C with STM32CubeIDE. (The in
 - 3: east-west green
 - 4: east-west yellow
 
-The Pi can only propose 0, 1 or 3. Yellows and all-reds are transitions that the STM32 always does by itself, with a minimum duration, so the Pi cannot shorten them. In the current prototype, the all-red lasts 2 s, the green 5 s and the yellow 2 s. The minimum yellow duration is still to be set (2 s or 3 s, see the requirements).
+The Pi can only propose 0, 1 or 3. Yellows and all-reds are transitions that the STM32 always does by itself, with a minimum duration, so the Pi cannot shorten them. In the firmware used for the trials, the yellow lasts 2 s and the all-red 1 s.
 
-The 12 LEDs of the model are connected to pins PE2 to PE13 (north, south, east, west; red, yellow, green for each). The link to the Pi uses USART3 (PB10 for TX, PB11 for RX).
+The 12 LEDs of the model are connected to pins PE2 to PE13 (north, south, east, west; red, yellow, green for each). The link to the Pi uses USART2 (PD5 for TX, PD6 for RX), at 115200 baud.
 
 The safety decision is made by a monitor written in SPARK, whose properties are proven with GNATprove (section 4). The target properties are: no runtime errors (P1), never conflicting greens (P2), yellows and all-reds always long enough (P3), a preemption that never cuts a yellow (P4) or a pedestrian crossing (P5), an emergency accepted only if it is authenticated (P6), flashing red after losing the Pi (P7), a preemption with a limited duration (P8), and a fixed priority order (P9).
 
@@ -108,7 +110,9 @@ The protocol is designed so that the part of the STM32 that reads frames is simp
 
 An invalid frame is ignored without a reply. The STM32 checks, in order: the length, the fixed characters, the CRC, the value ranges, the consistency of the emergency fields, the proposed phase, then the sequence number. After invalid data, it resynchronizes on the next `$`.
 
-Version 2 of the protocol fixes a replay flaw that our fault-injection harness found in version 1: since the sequence number wraps around to zero about every 1 h 49 min (at 10 Hz), a real emergency request recorded by an attacker could be replayed about 55 minutes later and be accepted. Version 2 adds an epoch counter, which counts the wraparounds, to the tag computation, without changing the frame size (section 6).
+The tag is computed over the first 34 characters of the frame (`TL,...,PP,`) with a shared demo key, and the STM32 compares it in constant time. A replayed emergency is refused with reason 03, the same code as a bad tag. The STM32 only accepts an emergency whose sequence number is higher than the last accepted one.
+
+While testing version 1 against a fake STM32, our fault-injection harness showed a replay flaw: since the sequence number wraps around about every 1 h 49 min (at 10 Hz), a real emergency request recorded by an attacker could be replayed after a wraparound and be accepted. We proposed a version 2 that adds an epoch counter to the tag computation. The scheme used in the trials does not include it yet, so this flaw remains a known limitation (section 7.5). The trials found a related problem with the same counter after a restart of the Pi (section 6.10).
 
 ### 3.5 Physical model (role C)
 
@@ -134,11 +138,90 @@ To write by Ahmed: phase model, conflict matrix, SPARK contracts, properties P1 
 
 ## 5. Experimental method
 
-To write after the campaigns, based on `docs/experiments/plan-experiences.md` and `docs/experiments/profils-trafic.md`: fault-injection harness, fake STM32 used during development, traffic profiles, hypotheses H1 to H8, factors, levels and repetitions.
+The hypotheses H1 to H7 and the planned factors, levels and repetitions are in `docs/plan-experiences.md`. The trials on the real board took place in two sessions:
+
+- November 25: first working link between the Pi and the STM32 (`data/role-a/link/link_cycle_ok.csv`).
+- December 2: H7, H3 and H5 (`data/role-a/link/`, with the full terminal output in `dec2_session.txt`).
+
+H4 was measured by Jessy on the Pi alone on November 21 and 22 (`data/role-a/H4/`), and the car-counting test was done on November 21.
+
+In every trial on the board, the Pi (or a test script running on the Pi) sends frames every 100 ms and logs each reply. Each `$ACK` carries the phase actually shown, the decision, the reason code and the STM32's clock in milliseconds. Durations of phases are therefore measured with the STM32's own clock, with a resolution of one frame (100 ms between replies, but the change itself is time-stamped to the millisecond). The figures of section 6 are produced by `tools/analyse/analyse_dec2.py` from these logs. One H3 run was also filmed with a phone (30 images per second), which shows what the LEDs do when the Pi stops and no replies can be logged.
+
+The tests used three scripts written by Jessy: `h7_test.py` (valid, forged and replayed emergency requests), `preempt_test.py` (an authenticated emergency request sent during a green, then the phases are followed until the requested green), and `pi_link.py` (the normal Pi program, stopped with Ctrl+C or with a wire pulled out to cut the link).
 
 ## 6. Results
 
-To write after the campaigns (November 16 to 20): one subsection per hypothesis, with the figure produced by `tools/analyse/analyse.py` and the table of trials and failures.
+### 6.1 Summary
+
+- H1 (safety under faults): not run on the real board. The fault-injection harness was only run against the fake STM32.
+- H2 (efficiency on the model): to complete.
+- H3 (loss of the Pi): supported. The STM32 switched to flashing red in 6 of 6 link cuts and came back through all-red at the 10th valid frame in 8 of 8 cases. But entering safe mode does not wait for the yellow (section 6.10).
+- H4 (heartbeat jitter on the Pi): supported under saturating load. The worst deviation dropped from 13.75 ms to 0.94 ms with isolation.
+- H5 (preemption): supported. 10 of 10 emergency requests got their green in about 3.1 s, with the full yellow and all-red every time.
+- H6 (emergency detection by the camera): to complete.
+- H7 (forged and replayed preemption): supported. 30 of 30 requests decided as expected.
+
+### 6.2 H1: safety under faults
+
+H1 was not tested on the real board. The fault-injection harness (`tools/banc/banc_fautes.py`) needs a second serial connection to the STM32 in place of the Pi, and we had neither a USB-serial adapter nor the time to run it from the Pi. The harness was run against the fake STM32 with the same settings as the real board (yellow 2 s, all-red 1 s, safe-mode code 06): all its checks pass, and it detects the bugs we added on purpose. This shows that the harness works, but not that the real board resists the faults. For the real board, the arguments for H1 are the SPARK proofs (section 4) and the indirect evidence of H3, H5 and H7: in the logs of the November 25 run and all December 2 runs, we checked 153 phase changes. All 43 yellows lasted at least 2 s, and the only changes outside the permitted sequence were 6 direct entries into safe mode from a green (section 6.10).
+
+### 6.3 H2: efficiency on the model
+
+**[TO COMPLETE — H2 traffic runs: fixed cycle (42 s) vs max-pressure (10 s / 60 s), profiles p1, p2, p3, 5 min per run. Files: `data/role-a/H2/h2_summary.csv`. Report the mean queue, waiting time in car-seconds, maximum queue and number of light changes for each run, with one figure comparing the two policies per profile, and compare with SUMO (−60% waiting time). If the runs are not done, say so here and keep only the SUMO result from section 1.]**
+
+### 6.4 H3: loss of the Pi
+
+We cut the link six times: five times by stopping `pi_link.py` with Ctrl+C at different moments of the cycle (the Pi was in a yellow three times, in a green once and in an all-red once), and once by pulling out the Pi's TX wire for about 30 s. In the six cases, the lights switched to flashing red (observed on the model, and filmed for one run). In the wire run (figure 2), the Pi received no reply from 15.8 s to 46.3 s.
+
+The way out of safe mode was exactly as specified (EX03) every time we could observe it in the logs: at each of the seven starts of `pi_link.py` and after the wire was plugged back in, the STM32 answered the first 9 frames with `REJ 06` and accepted the 10th. It then held the all-red for about 1.1 s before giving the first green.
+
+Figure 2: phase reported by the STM32 during the wire run (`docs/figures/fig-h3-recovery.png`). Blue dots are accepted frames, orange crosses are frames refused in safe mode.
+
+The video shows that only the red LEDs flash in safe mode. But it also shows a problem when the cut happens at the start of a yellow: the yellow lasts only about 0.4 s before the flashing red starts (measured at 10 images per second around the cut). The same thing appears in the logs of section 6.10, where the STM32 went from a green straight to safe mode. Safe mode is entered as soon as the 300 ms timeout expires, without finishing the clearance.
+
+### 6.5 H4: heartbeat jitter on the Pi
+
+Jessy measured the interval between two heartbeat frames on the Pi under three loads (the car counter alone, plus 2 busy threads, plus 4 busy threads that saturate the CPU), with and without QNX scheduling isolation (priority, sporadic scheduling and core pinning): 18 runs of 5 minutes. Under saturating load, isolation divides the standard deviation by 31 (2.65 ms to 0.085 ms) and the worst deviation from 100 ms by 15 (13.75 ms to 0.94 ms). Without isolation, the requirement of 100 ms ± 10 ms (EX01) was violated in all 3 runs (99.78% of intervals within the limit); with isolation, never. Under light and medium load, there is no measurable difference: both modes stay under about 2 ms. The heartbeat in these runs did not write to the serial port, so the real link adds its own delay.
+
+Figure 3: H4 results (`data/role-a/H4/h4_jitter.png`).
+
+### 6.6 H5: preemption
+
+`preempt_test.py` sent an authenticated emergency request during a green, five times from the west (while north-south had the green) and five times from the north (while east-west had the green). All 10 requests were accepted and the requested green was reached, always through the yellow and the all-red: 2 → 0 → 3 from the west, 4 → 0 → 1 from the north.
+
+Measured on the Pi, the green arrived 3146 ms after the request on average from the west and 3149 ms from the north (maximum 3153 ms). Measured with the STM32's clock, from the reply that accepted the emergency to the first reply showing the green, the delay is 3034 to 3046 ms. Almost all of it is the clearance itself. Figure 4 shows every yellow and all-red during these trials: the 20 yellows lasted 2019 to 2031 ms and the 20 all-reds 1009 to 1023 ms, always above the minimums of 2000 ms and 1000 ms. The emergency never shortened the clearance (property P4).
+
+Figure 4: yellow and all-red durations during the preemption trials (`docs/figures/fig-h5-clearance.png`).
+
+The emergency requests in these trials were sent by the test script, not triggered by the camera. The delay from the moment a real emergency vehicle is placed on the model to the green is therefore this delay plus the detection time, which belongs to H6.
+
+### 6.7 H6: emergency detection by the camera
+
+**[TO COMPLETE — H6 trials on the model: police car with lights flashing, fake ambulance (sticker, no lights), normal car, and siren only / both if the siren model is ready; 10 trials per scenario, roads rotated N, E, S, W. Report for each scenario the number of preemptions, the road reported, false and missed detections, and the detection delay. Trial sheet: `data/role-c/` (photo). If the trials are not done, say so here and in section 8, and keep only the offline results of the siren classifier (mean recall 0.75, AUC 0.95, false alarm rate 4%).]**
+
+### 6.8 H7: forged and replayed preemption
+
+`h7_test.py` sent 10 rounds of three emergency requests from the west: a valid request, a request with a forged tag, and an exact replay of the valid one. All 30 were decided as expected (figure 5): the 10 valid requests were accepted (`ACC`), the 10 forged ones and the 10 replays were refused with reason 03. With the rule of three, 10 forged requests without failure only bound the acceptance rate of forged requests under about 30%; the proofs on the tag check (P6) carry the stronger guarantee.
+
+The round trip from the Pi to the STM32 and back took 8.8 to 16.2 ms, with a median of 9.1 ms for valid requests, 9.4 ms for forged ones and 9.6 ms for replays. Sending 57 + 37 bytes at 115200 baud already takes 8.2 ms, so the STM32 answers in about 1 ms, whatever the kind of request. This round trip cannot isolate the cost of the HMAC check. **[TO COMPLETE — cost of the MAC check on the STM32 in microseconds, measured by Ahmed with the DWT cycle counter.]**
+
+Figure 5: round trip for each emergency request (`docs/figures/fig-h7-rtt.png`).
+
+A first run gave 20 of 30: the valid requests were refused with reason 06 (safe mode). The test script sent only 5 normal frames before each round, while the STM32 needs 10 to leave safe mode. The script was fixed to send 15 frames, and the second run is the result above. This first run is kept in the session log.
+
+### 6.9 Car counting by the camera
+
+Max-pressure decides from the car counts, so we checked the counting before H2. On 13 still setups of the model (from an empty board to 5 cars), the camera counted every approach correctly in 11 setups. Both errors were over-counts (3 cars counted as 4, and 4 cars counted as 9), caused by a car being seen as several pieces. After joining the pieces, the two failing setups were run again and counted correctly, as was one new setup (3 of 3 after the fix). Over all approaches, 48 of 52 counts were exact. The cars were not moving, the test was done in a single session and lighting, and only 3 setups were tried after the fix.
+
+### 6.10 Problems found by the trials
+
+The trials found three problems that the protocol document and the proofs did not show.
+
+Safe mode does not wait for the clearance. When the link is lost during a green or a yellow, the STM32 enters flashing red as soon as the 300 ms timeout expires, without finishing the yellow and the all-red. We saw it in the video (a yellow of about 0.4 s) and in the logs of the first north preemption run, where the STM32 went from the east-west green to safe mode after 302 ms, five times out of five. This follows the requirement as written (flashing red after 300 ms), but it goes against the rule that a yellow always lasts at least the minimum, and a driver would get no yellow or a very short one before the red. A possible fix is to finish the yellow and the all-red before flashing.
+
+The emergency counter is not reset after a restart. In that same first north run, every emergency request was refused as a replay. The test restarted its sequence numbers at 30000, below the last emergency of the west run (about 30400), and the STM32 keeps the last accepted emergency sequence number across link losses. The real emergencies were refused, and since only refused frames arrived, the STM32 fell into safe mode. After a reset of the board, the same run passed 5 of 5. The same would happen to the Pi after a restart. Jessy proposed to reset this counter when the link is lost: replay protection then restarts, but only after safe mode and 10 valid frames. This is the same weakness as the wraparound flaw of section 3.4: an emergency counter compared as a plain number, with no epoch.
+
+Test scripts must respect the warm-up. The first H7 run failed because the test sent fewer than 10 frames before its requests. This is not a fault of the board, but it shows that every test must start by bringing the STM32 out of safe mode, as our harness does with 1.5 s of normal frames.
 
 ## 7. Threats to validity
 
@@ -150,7 +233,11 @@ Same author for the protocol and the harness. The protocol, the fault-injection 
 
 Fake STM32. The harness was developed and checked against a fake STM32 in Python. To show that the harness really detects faults, we added bugs on purpose to the fake STM32 (skipped yellow, no safe mode, no resynchronization), and the harness detected all of them. But only results obtained on the real board count for the hypotheses.
 
-Clock synchronization. End-to-end delays (H8) depend on the synchronization between the Pi's or PC's clock and the STM32's clock. Its uncertainty is half of the shortest measured round trip, and it is recorded at each session.
+Clock synchronization. End-to-end delays (H5) depend on the synchronization between the Pi's or PC's clock and the STM32's clock. Its uncertainty is half of the shortest measured round trip, and it is recorded at each session.
+
+Few repetitions and one session. The trials on the real board were run in a single session, with 5 to 10 repetitions per case, by the team that built the system. Several results (H3, H5, H7) would be stronger with more repetitions and a second session.
+
+Observing the LEDs. When the Pi stops, no reply can be logged, so what the LEDs do after a cut comes from observation and from one video. The 0.4 s yellow was measured on that video at 10 images per second, so it is accurate to about 0.1 s.
 
 Order of the trials. To keep one trial from affecting the next (for example, an STM32 still in safe mode), each scenario starts with 1.5 s of normal heartbeat, and the order of the scenarios is shuffled with a recorded seed.
 
@@ -158,7 +245,7 @@ Order of the trials. To keep one trial from affecting the next (for example, an 
 
 Scale of the model. The model is 50 × 50 cm and only holds 2 waiting cars per approach. Heavy-traffic scenarios can only be run in SUMO.
 
-Traffic profiles. The flow rates of the profiles were chosen by us to represent typical situations; they do not come from real traffic counts. The efficiency results (H6) depend on these choices.
+Traffic profiles. The flow rates of the profiles were chosen by us to represent typical situations; they do not come from real traffic counts. The efficiency results (H2) depend on these choices.
 
 Hardware. All trials use a single board (NUCLEO-L552ZE-Q), a single serial link and the lighting of a single room. Vehicle detection was first evaluated on images from the same session as the training, and the siren classifier has a recall of 0.75: these results could change on the model or at a real intersection.
 
@@ -178,7 +265,7 @@ The SPARK proofs cover the monitor. They do not cover the C code around it, the 
 
 ### 7.5 What an attacker can still do
 
-As Ghena et al. show for real intersections [4], safety does not guarantee availability. Normal frames are not authenticated: someone who controls the link can send valid but bad proposals (for example, keeping the green on one side), or a frame with a sequence number far ahead, which makes the STM32 refuse the Pi's real frames and puts the intersection in flashing red. The lights stay safe, but the intersection is blocked. Finally, if the HMAC key is stolen, fake emergency requests become possible.
+As Ghena et al. show for real intersections [4], safety does not guarantee availability. Normal frames are not authenticated: someone who controls the link can send valid but bad proposals (for example, keeping the green on one side), or a frame with a sequence number far ahead, which makes the STM32 refuse the Pi's real frames and puts the intersection in flashing red. The lights stay safe, but the intersection is blocked. Finally, if the HMAC key is stolen, fake emergency requests become possible. In the version used for the trials, a real emergency request recorded by an attacker could also be replayed after a wraparound of the sequence numbers, since the tag has no epoch (section 3.4).
 
 ## References
 
