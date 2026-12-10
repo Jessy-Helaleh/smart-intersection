@@ -23,6 +23,16 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include <stdint.h>
+#include "mac_key.h"
+
+extern void mac_bridgeinit(void);
+
+extern int verify_mac(
+    const uint8_t *message,
+    const uint8_t *key,
+    const uint8_t *tag
+);
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,16 +53,16 @@
 /* Private variables ---------------------------------------------------------*/
 
 COM_InitTypeDef BspCOMInit;
+I2C_HandleTypeDef hi2c1;
 
 UART_HandleTypeDef huart2;
-UART_HandleTypeDef huart3;
 
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 512 * 4
+  .stack_size = 2048 * 4
 };
 /* USER CODE BEGIN PV */
 #define TL_FRAME_SIZE 57
@@ -89,14 +99,35 @@ static uint32_t last_flash_ms = 0;
 
 static char audit_log[AUDIT_CAPACITY][100];
 static volatile uint32_t audit_count = 0;
+volatile int debug_mac_valid = -1;
+volatile int debug_mac_invalid = -1;
+volatile int debug_project_mac[3] = {-1, -1, -1};
+volatile uint32_t debug_mac_cycles = 0;
+volatile uint32_t debug_mac_us = 0;
+volatile uint32_t debug_stack_free = 0;
+volatile uint32_t debug_mac_rejected = 0;
+volatile uint32_t debug_replay_rejected = 0;
+static uint16_t last_emergency_sequence = 0;
+static uint8_t emergency_sequence_initialized = 0;
+static uint8_t mac_ready = 0;
+#define PED_CROSS_MS 5000U
+#define MIN_GREEN_MS 10000U
+
+#define PED_DEBOUNCE_MS 30U
+
+volatile uint8_t ped_pending = 0, ped_active = 0;
+volatile uint32_t ped_ns_count = 0, ped_ew_count = 0;
+static uint32_t ped_start = 0;
+static uint8_t emergency_active = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_ICACHE_Init(void);
-static void MX_USART3_UART_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_I2C1_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -347,35 +378,79 @@ static uint8_t IsFreshSequence(uint16_t seq)
     last_sequence = seq;
     return 1;
 }
-static uint8_t ProcessPhaseRequest(const uint8_t *frame)
+static int VerifyEmergency(const uint8_t *frame)
 {
-    // Reject emergency requests until MAC is implemented
-    if (frame[24] == '1')
-        return 3;
-
-    int phase = ReadNumber(frame + 32, 2);
-
-    if (phase != 0 && phase != 1 && phase != 3)
-        return 99;
-
-    requested_phase = (uint8_t)phase;
-
-    return 0;
+    uint8_t tag[8];
+    for (unsigned i = 0; i < 8; ++i) {
+        int hi = HexValue(frame[35 + 2*i]);
+        int lo = HexValue(frame[36 + 2*i]);
+        if (hi < 0 || lo < 0) return 0;
+        tag[i] = (uint8_t)((hi << 4) | lo);
+    }
+    uint32_t start = DWT->CYCCNT;
+    int valid = verify_mac(frame + 1, emergency_key, tag);
+    debug_mac_cycles = DWT->CYCCNT - start;
+    debug_mac_us = SystemCoreClock ? (uint32_t)((uint64_t)debug_mac_cycles * 1000000U / SystemCoreClock) : 0;
+    return valid == 1;
 }
+
+static void ProcessPhaseRequest(const uint8_t *frame)
+{
+    if (frame[24] == '1')
+        requested_phase = (frame[26] == 'N' || frame[26] == 'S') ? 1 : 3;
+    else
+        requested_phase = (uint8_t)ReadNumber(frame + 32, 2);
+}
+
+static void PollPedButtons(uint32_t now)
+{
+    static uint8_t raw[2] = {1,1}, stable[2] = {1,1};
+    static uint32_t changed[2] = {0,0};
+    uint8_t sample[2] = {HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_6),
+                         HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_11)};
+    for (unsigned i = 0; i < 2; ++i) {
+        if (sample[i] != raw[i]) { raw[i] = sample[i]; changed[i] = now; }
+        if (raw[i] != stable[i] && now - changed[i] >= PED_DEBOUNCE_MS) {
+            stable[i] = raw[i];
+            if (!stable[i]) {
+                if (i == 0) ped_ns_count++; else ped_ew_count++;
+                if (!safe_mode) ped_pending |= (uint8_t)(1U << i);
+            }
+        }
+    }
+}
+
 static void UpdateSimulatedPhase(uint32_t now)
 {
     uint32_t elapsed = now - phase_start_ms;
     uint8_t next = simulated_phase;
+    if (ped_active) {
+        if (now - ped_start < PED_CROSS_MS) return;
+        ped_active = 0;
+        phase_start_ms = now;
+        return;
+    }
+    uint8_t target = requested_phase;
+    if (ped_pending && !emergency_active) {
+        target = 0;
+        if (simulated_phase == 0 && elapsed >= DEMO_ALL_RED_MS) {
+            ped_active = ped_pending;
+            ped_pending = 0;
+            ped_start = now;
+            return;
+        }
+    }
 
     switch (simulated_phase)
     {
         case 0:
             if (elapsed >= DEMO_ALL_RED_MS)
-                next = requested_phase;
+                next = target;
             break;
 
         case 1:
-            if (requested_phase != 1)
+            if (target != 1 &&
+                (emergency_active || elapsed >= MIN_GREEN_MS))
                 next = 2;
             break;
 
@@ -385,7 +460,8 @@ static void UpdateSimulatedPhase(uint32_t now)
             break;
 
         case 3:
-            if (requested_phase != 3)
+            if (target != 3 &&
+                (emergency_active || elapsed >= MIN_GREEN_MS))
                 next = 4;
             break;
 
@@ -414,6 +490,9 @@ static void CheckLinkTimeout(uint32_t now)
         requested_phase = 0;
         simulated_phase = 0;
         phase_start_ms = now;
+        ped_pending = 0;
+        ped_active = 0;
+        emergency_active = 0;
         sequence_initialized = 0;   /* FIX 1: the Pi restarted (seq back to 0) -> resync on its next frame */
     }
 }
@@ -477,7 +556,7 @@ static void LogAudit(const uint8_t *frame,
         (const char *)(frame + 6),
         event,
         (const char *)(frame + 32),
-        (unsigned int)intersectionState,
+        (unsigned int)simulated_phase,
         decision,
         (unsigned int)reason
     );
@@ -526,6 +605,88 @@ static void SendACK(const uint8_t *frame,
         20
     );
 }
+static void TestAdaMAC(void)
+{
+    static const uint8_t message[] =
+        "TL,1,00042,03,02,00,01,1,W,085,03,";
+
+    static const uint8_t key[32] = {
+        0x00, 0x01, 0x02, 0x03,
+        0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0A, 0x0B,
+        0x0C, 0x0D, 0x0E, 0x0F,
+        0x10, 0x11, 0x12, 0x13,
+        0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1A, 0x1B,
+        0x1C, 0x1D, 0x1E, 0x1F
+    };
+
+    static const uint8_t valid_tag[8] = {
+        0x2A, 0x3B, 0x60, 0xDC,
+        0x6B, 0x1C, 0x15, 0xA3
+    };
+
+    static const uint8_t invalid_tag[8] = {
+        0x2B, 0x3B, 0x60, 0xDC,
+        0x6B, 0x1C, 0x15, 0xA3
+    };
+
+    debug_mac_valid =
+        verify_mac(message, key, valid_tag);
+
+    debug_mac_invalid =
+        verify_mac(message, key, invalid_tag);
+}
+static void TestProjectMAC(void)
+{
+    static const uint8_t frames[3][58] = {
+        "$TL,1,00042,03,02,00,01,1,W,085,03,4E9FA6E3150D427F*B828\n",
+        "$TL,1,00043,03,02,00,01,1,W,085,03,A79A4F6AEB5654E0*0101\n",
+        "$TL,1,00042,03,02,00,01,1,W,085,03,0123456789ABCDEF*CC8F\n"
+    };
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    for (unsigned i = 0; i < 3; ++i)
+        debug_project_mac[i] = ValidateTLFrame(frames[i]) ? VerifyEmergency(frames[i]) : -2;
+    mac_ready = debug_project_mac[0] == 1 && debug_project_mac[1] == 1 && debug_project_mac[2] == 0;
+}
+#define LED_TEST_MODE 0
+
+static void TestAllLEDs(void)
+{
+    const uint16_t pins[] = {
+        NORTH_RED_Pin,
+        NORTH_YELLOW_Pin,
+        NORTH_GREEN_Pin,
+
+        SOUTH_RED_Pin,
+        SOUTH_YELLOW_Pin,
+        SOUTH_GREEN_Pin,
+
+        EAST_RED_Pin,
+        EAST_YELLOW_Pin,
+        EAST_GREEN_Pin,
+
+        WEST_RED_Pin,
+        WEST_YELLOW_Pin,
+        WEST_GREEN_Pin
+    };
+
+    while (1)
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            HAL_GPIO_WritePin(GPIOE, pins[i], GPIO_PIN_SET);
+
+            osDelay(1000);
+
+            HAL_GPIO_WritePin(GPIOE, pins[i], GPIO_PIN_RESET);
+
+            osDelay(200);
+        }
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -558,8 +719,8 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_ICACHE_Init();
-  MX_USART3_UART_Init();
   MX_USART2_UART_Init();
+  // MX_I2C1_Init();  /* LCD omitted */
   /* USER CODE BEGIN 2 */
   HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
   //uint8_t startup_msg[] = "STM32_UART_READY";
@@ -573,6 +734,8 @@ int main(void)
 
   debug_crc_passed = (debug_crc_result == 0xD163);
  // __NOP();  // Breakpoint here
+  mac_bridgeinit();
+  TestAdaMAC();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -632,12 +795,12 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-
-  /* USER CODE BEGIN WHILE */
   while (1)
   {
 
+    /* USER CODE END WHILE */
 
+    /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
 }
@@ -690,6 +853,54 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.Timing = 0x60514452;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Analogue filter
+  */
+  if (HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Digital filter
+  */
+  if (HAL_I2CEx_ConfigDigitalFilter(&hi2c1, 0) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
 }
 
 /**
@@ -773,54 +984,6 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
-  * @brief USART3 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART3_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART3_Init 0 */
-
-  /* USER CODE END USART3_Init 0 */
-
-  /* USER CODE BEGIN USART3_Init 1 */
-
-  /* USER CODE END USART3_Init 1 */
-  huart3.Instance = USART3;
-  huart3.Init.BaudRate = 115200;
-  huart3.Init.WordLength = UART_WORDLENGTH_8B;
-  huart3.Init.StopBits = UART_STOPBITS_1;
-  huart3.Init.Parity = UART_PARITY_NONE;
-  huart3.Init.Mode = UART_MODE_TX_RX;
-  huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
-  huart3.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
-  huart3.Init.ClockPrescaler = UART_PRESCALER_DIV1;
-  huart3.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
-  if (HAL_UART_Init(&huart3) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_UARTEx_SetTxFifoThreshold(&huart3, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_UARTEx_SetRxFifoThreshold(&huart3, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_UARTEx_DisableFifoMode(&huart3) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART3_Init 2 */
-
-  /* USER CODE END USART3_Init 2 */
-
-}
-
-/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -835,9 +998,9 @@ static void MX_GPIO_Init(void)
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOE_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOE, NORTH_RED_Pin|NORTH_YELLOW_Pin|NORTH_GREEN_Pin|SOUTH_RED_Pin
@@ -854,6 +1017,14 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PED_NS_Pin PED_EW_Pin */
+  GPIO_InitStruct.Pin = GPIO_PIN_6;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_PIN_11;
+  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -934,11 +1105,15 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
-    /* USER CODE BEGIN 5 */
-
+  /* USER CODE BEGIN 5 */
+#if LED_TEST_MODE
+    TestAllLEDs();
+#endif
     intersectionState = ALL_RED;
     UpdateIntersectionLEDs();
 
+    TestProjectMAC();
+    debug_stack_free = osThreadGetStackSpace(osThreadGetId());
     last_valid_frame_ms = osKernelGetTickCount();
     phase_start_ms = osKernelGetTickCount();
 
@@ -947,6 +1122,7 @@ void StartDefaultTask(void *argument)
         uint32_t now = osKernelGetTickCount();
 
         CheckLinkTimeout(now);
+        PollPedButtons(now);
 
         if (rx_invalid)
         {
@@ -961,43 +1137,51 @@ void StartDefaultTask(void *argument)
                 uint16_t seq =
                     (uint16_t)ReadNumber(tl_frame + 6, 5);
 
-                if (IsFreshSequence(seq))
+                uint8_t emergency = tl_frame[24] == '1';
+                if (emergency && (!mac_ready || !VerifyEmergency(tl_frame)))
                 {
-                    debug_received_count++;
-                    BSP_LED_Toggle(LED_GREEN);
-
-                    if (tl_frame[24] == '1')
-                    {
-                        RegisterInvalidFrame();
-
-                        SendACK(tl_frame, 0, "REJ", 3);
-                        LogAudit(tl_frame, "REJECT", "REJ", 3);
-                    }
-                    else
-                    {
-                        RegisterValidFrame(now);
-
-                        if (safe_mode)
-                        {
-                            SendACK(tl_frame, 0, "REJ", 6);
-                            LogAudit(tl_frame, "REJECT", "REJ", 6);
-                        }
-                        else
-                        {
-                            ProcessPhaseRequest(tl_frame);
-                            UpdateSimulatedPhase(now);
-
-                            /* FIX 2: accept and report the phase really shown */
-                            SendACK(tl_frame, simulated_phase, "ACC", 0);
-                            LogAudit(tl_frame, "ACCEPT", "ACC", 0);
-                        }
-                    }
+                    debug_mac_rejected++;
+                    RegisterInvalidFrame();
+                    SendACK(tl_frame, simulated_phase, "REJ", 3);
+                    LogAudit(tl_frame, "BAD_MAC", "REJ", 3);
+                }
+                else if (emergency && emergency_sequence_initialized && seq <= last_emergency_sequence)
+                {
+                    debug_replay_rejected++;
+                    RegisterInvalidFrame();
+                    SendACK(tl_frame, simulated_phase, "REJ", 3);
+                    LogAudit(tl_frame, "REPLAY", "REJ", 3);
+                }
+                else if (!IsFreshSequence(seq))
+                {
+                    RegisterInvalidFrame();
+                    if (emergency) {
+                        debug_replay_rejected++;
+                        SendACK(tl_frame, simulated_phase, "REJ", 3);
+                        LogAudit(tl_frame, "REPLAY", "REJ", 3);
+                    } else LogAudit(tl_frame, "DROP_STALE", "---", 99);
                 }
                 else
                 {
-                    RegisterInvalidFrame();
-                    LogAudit(tl_frame, "DROP_STALE", "---", 99);
+                    debug_received_count++;
+                    BSP_LED_Toggle(LED_GREEN);
+                    RegisterValidFrame(now);
+                    if (safe_mode) {
+                        SendACK(tl_frame, 0, "REJ", 6);
+                        LogAudit(tl_frame, "REJECT", "REJ", 6);
+                    } else {
+                        if (emergency) {
+                            last_emergency_sequence = seq;
+                            emergency_sequence_initialized = 1;
+                        }
+                        emergency_active = emergency;
+                        ProcessPhaseRequest(tl_frame);
+                        UpdateSimulatedPhase(now);
+                        SendACK(tl_frame, simulated_phase, "ACC", 0);
+                        LogAudit(tl_frame, "ACCEPT", "ACC", 0);
+                    }
                 }
+                debug_stack_free = osThreadGetStackSpace(osThreadGetId());
             }
             else
             {
@@ -1051,9 +1235,9 @@ void StartDefaultTask(void *argument)
         osDelay(1);
     }
 
-    /* USER CODE END 5 */
-}
 
+  /* USER CODE END 5 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.

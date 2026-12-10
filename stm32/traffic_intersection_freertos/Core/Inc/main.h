@@ -84,6 +84,10 @@ void Error_Handler(void);
 #define WEST_YELLOW_GPIO_Port GPIOE
 #define WEST_GREEN_Pin GPIO_PIN_13
 #define WEST_GREEN_GPIO_Port GPIOE
+#define PED_NS_Pin GPIO_PIN_6
+#define PED_NS_GPIO_Port GPIOC
+#define PED_EW_Pin GPIO_PIN_8
+#define PED_EW_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 
