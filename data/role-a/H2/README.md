@@ -1,32 +1,28 @@
 # H2 : essais de trafic sur la maquette
 
-Séance du lundi 30 novembre 2026. Jessy lance le Pi, Daniella déplace les autos.
+Séance du 7 décembre 2026. Jessy au Pi, Ahmed avec les voitures, Daniella au chronomètre.
 
-## Montage
+## Ce qu'on a fait
 
-Caméra au-dessus de la maquette (zones dans zones.txt), Pi sous QNX relié au STM32 (broche 8 du Pi vers PD6, broche 10 vers PD5, broche 6 vers GND). Jaune de 2 s et tout-rouge de 1 s dans le STM32.
+La maquette ne tient que 2 voitures par route, donc chaque essai vide un même groupe de voitures, sans nouvelles arrivées. On pose les voitures, on lance les feux, et toutes les 3 secondes on enlève la voiture de tête de chaque route au vert, jusqu'à ce que la maquette soit vide.
 
-Deux commandes : cycle fixe avec 42 s de vert par axe, et max-pressure avec un vert de 10 s minimum et 60 s maximum, pour pouvoir comparer avec SUMO.
+- p1, équilibrée : N 2, S 2, E 2, O 2
+- p2, nord-sud chargé : N 2, S 2, E 1, O 1
+- p3, est-ouest chargé
 
-Trois profils de trafic (détails dans docs/plan-experiences.md) : p1 équilibré, p2 nord-sud chargé, p3 changeant. Chaque essai dure 5 minutes.
-
-## Commandes
-
-Cycle fixe :
-
-    python3 pi_link.py --port /dev/ser1 --fixed-cycle 42 --log h2_fixed_p1_r1.csv --counts-log h2_fixed_p1_r1_counts.csv
-
-Max-pressure :
-
-    python3 pi_link.py --port /dev/ser1 --min-green 10 --max-green 60 --log h2_mp_p1_r1.csv --counts-log h2_mp_p1_r1_counts.csv
-
-Après chaque essai :
-
-    python3 h2_metrics.py h2_mp_p1_r1_counts.csv h2_mp_p1_r1
+Deux commandes : cycle fixe (42 s de vert par axe) et max-pressure (vert de 10 s minimum, 60 s maximum). Une seule répétition.
 
 ## Ce qu'il y a ici
 
-- h2_commande_pprofil_rrépétition.csv : chaque $TL envoyée, chaque $ACK reçue, chaque décision
-- h2_commande_pprofil_rrépétition_counts.csv : une ligne par seconde (comptes par route, files, phase proposée et active)
-- h2_summary.csv : une ligne par essai (file moyenne, attente en auto-secondes, file maximale, nombre de changements de feux)
-- la photo de la feuille de comptage (arrivées manquées et erreurs de manipulation)
+- `h2_commande_pprofil_r1.csv` : chaque trame et chaque réponse du STM32
+- `h2_commande_pprofil_r1_counts.csv` : une ligne par seconde (voitures par route, phase proposée et affichée)
+- `h2_summary_pilot_dec7.csv` : une ligne par essai (durée, file moyenne, auto-secondes, file maximale, changements de feux). Les 6 premières lignes sont le premier essai de chaque paire ; les 2 dernières sont la paire p3 refaite, qui a écrasé les fichiers du premier essai p3.
+- `h2_metrics.py` : le calcul des mesures (script de Jessy)
+
+## Résultats (détails dans le rapport final, section 6.3)
+
+Attente totale, cycle fixe contre max-pressure : p1 455 contre 275 auto-secondes, p2 157 contre 124, p3 254 contre 125. Au total, 866 contre 524 (−39 %).
+
+Le deuxième essai p3 avec max-pressure (300 s, 2105 auto-secondes, jusqu'à 12 voitures comptées pour 8 au plus) a été écarté : la caméra ou la manipulation a fait une erreur.
+
+Analyse et figure : `python tools/analyse/analyse_dec7.py data/role-a docs/figures`
