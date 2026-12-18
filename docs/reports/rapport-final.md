@@ -5,7 +5,7 @@ Une IA qui propose les feux, un moniteur séparé qui décide
 CSI4900 – Projet de fin d'études, Université d'Ottawa, automne 2026
 Jessy Helaleh, Ahmed Omar, Daniella Phemba Disonama
 Superviseur : Mohamed Ali Ibrahim
-Version du 17 décembre (section 4 ajoutée)
+Version finale du 17 décembre
 
 C'est la version à remettre (la présentation est en français). `final-report.md` en est la traduction anglaise.
 
@@ -115,13 +115,13 @@ Une trame invalide est ignorée sans réponse. Le STM32 vérifie dans l'ordre : 
 
 L'étiquette est calculée sur les 34 premiers caractères de la trame (`TL,...,PP,`) avec une clé de démonstration commune, et le STM32 la compare en temps constant. Une urgence rejouée est refusée avec le code 03, le même que pour une mauvaise étiquette. Le STM32 n'accepte une urgence que si son numéro de séquence est plus grand que celui de la dernière urgence acceptée.
 
-En testant la version 1 contre un faux STM32, notre banc de fautes a montré une faille de rejeu : comme le numéro de séquence revient à zéro environ toutes les 1 h 49 (à 10 Hz), une vraie demande d'urgence enregistrée par un attaquant pouvait être rejouée après un tour et être acceptée. Nous avons proposé une version 2 qui ajoute un compteur d'époque au calcul de l'étiquette. La version utilisée pour les essais ne l'a pas encore, donc cette faille reste une limite connue (section 7.5). Les essais ont trouvé un problème voisin avec le même compteur après un redémarrage du Pi (section 6.10).
+En testant la version 1 contre un faux STM32, notre banc de fautes a montré une faille de rejeu : comme le numéro de séquence revient à zéro environ toutes les 1 h 49 (à 10 Hz), une vraie demande d'urgence enregistrée par un attaquant pouvait être rejouée après un tour et être acceptée. Nous avons proposé une version 2 qui ajoute un compteur d'époque au calcul de l'étiquette. La version utilisée pour les essais ne l'a pas encore, donc cette faille reste une limite connue (section 7.5). Les essais ont trouvé un problème voisin avec le même compteur après un redémarrage du Pi (section 6.11).
 
 ### 3.5 Maquette (rôle C)
 
 La maquette est une planche de 50 × 50 cm avec une intersection à quatre branches. Chaque branche a une voie d'approche et une voie de sortie de 5 cm, assez pour deux petites voitures (1:64) en attente. Il y a un feu de trois DEL à chaque coin, placé en face, à droite de la voie qu'il contrôle. La caméra est fixée au-dessus du centre, pointée vers le bas : à 45 cm avec la Camera Module 3 Wide (champ de 120°), ou environ 70 cm avec le modèle standard. Une vue de dessus évite que les voitures se cachent entre elles et montre bien les gyrophares.
 
-La maquette prévoit aussi quatre boutons piétons, un capteur PIR, un écran LCD, le micro, un petit haut-parleur pour jouer des sirènes de test, et une petite voiture d'urgence avec deux DEL clignotantes. Les trois fils de la liaison série passent par un connecteur sur la platine d'essai, pour pouvoir brancher le Pi ou, à sa place, un portable avec un adaptateur USB-série.
+Deux boutons poussoirs piétons ont été ajoutés, un par axe, branchés sur le STM32 (PC6 pour l'axe nord-sud, PD11 pour l'axe est-ouest). Le plan de départ prévoyait aussi un capteur PIR, un écran LCD, le micro, un petit haut-parleur pour jouer des sirènes de test, et une petite voiture d'urgence avec deux DEL clignotantes. Les trois fils de la liaison série passent par un connecteur sur la platine d'essai, pour pouvoir brancher le Pi ou, à sa place, un portable avec un adaptateur USB-série.
 
 Comme les DEL rouges des feux sont dans le champ de la caméra, le modèle pourrait les prendre pour des gyrophares. Leur position est connue, donc on peut masquer ces zones dans l'image.
 
@@ -147,14 +147,14 @@ Le moniteur tourne sur la NUCLEO-L552ZE-Q, dans une tâche FreeRTOS qui fait un 
 
 1. La forme de la trame : caractères fixes, virgules aux bonnes places, CRC-16 sur les octets 1 à 50, et plages de valeurs (compteurs, confiance de 0 à 100, direction seulement s'il y a une urgence, phase proposée 0, 1 ou 3, étiquette à zéro s'il n'y a pas d'urgence). Une trame mal formée est jetée sans réponse.
 2. Pour une demande d'urgence, l'étiquette HMAC (section 4.2). Une mauvaise étiquette donne `REJ 03`.
-3. Pour une demande d'urgence, le rejeu : si son numéro de séquence n'est pas plus grand que celui de la dernière urgence acceptée, elle est refusée avec `REJ 03`. Dans la version utilisée pour les essais, ce numéro n'était pas remis à zéro après une perte de liaison (section 6.10).
+3. Pour une demande d'urgence, le rejeu : si son numéro de séquence n'est pas plus grand que celui de la dernière urgence acceptée, elle est refusée avec `REJ 03`. Dans la version utilisée pour les essais, ce numéro n'était pas remis à zéro après une perte de liaison (section 6.11).
 4. Le numéro de séquence de toutes les trames : il doit avancer de 1 à 32 767 par rapport à la trame précédente (comparaison modulo 65 536). Après une perte de liaison, le moniteur accepte n'importe quel numéro pour se resynchroniser, ce qui permet au Pi de redémarrer à 0.
 
 Une trame qui passe tout ça est valide. Si le moniteur est en mode sécurité, il répond `REJ 06` et compte les trames valides ; à la 10e de suite, il sort du mode sécurité par le tout-rouge. Sinon, il répond `ACC 00` et prend en compte la phase demandée.
 
 Les feux suivent une machine à cinq états (0 tout-rouge, 1 vert nord-sud, 2 jaune nord-sud, 3 vert est-ouest, 4 jaune est-ouest). Un vert ne peut aller qu'au jaune de son axe, un jaune qu'au tout-rouge, et le tout-rouge qu'à un vert. Le jaune dure au moins 2 s et le tout-rouge au moins 1 s. Un vert dure au moins 10 s, sauf pendant une urgence : le vert en cours passe alors tout de suite au jaune, mais le jaune et le tout-rouge sont gardés. Les douze DEL sont commandées à partir de cette seule variable de phase, ce qui empêche par construction d'allumer deux verts en conflit.
 
-Si aucune trame valide n'arrive pendant 300 ms, le moniteur passe en mode sécurité : les quatre rouges clignotent (500 ms allumés, 500 ms éteints) et tout le reste est éteint. Le moniteur gère aussi deux boutons piétons, un par axe, avec un anti-rebond de 30 ms : un appui fait passer par le jaune et le tout-rouge, puis garde 5 s de traversée avant de reprendre. Chaque décision est notée dans un journal d'audit de 32 entrées en mémoire.
+Si aucune trame valide n'arrive pendant 300 ms, le moniteur passe en mode sécurité : les quatre rouges clignotent (500 ms allumés, 500 ms éteints) et tout le reste est éteint. Le moniteur gère aussi deux boutons piétons, un par axe, avec un anti-rebond de 30 ms : un appui est servi à la fin du vert minimal : jaune, tout-rouge d'1 s, 5 s de traversée avec tous les feux au rouge, puis encore 1 s de tout-rouge avant le vert suivant. Un appui est ignoré en mode sécurité, et il attend tant qu'une urgence est en cours. Chaque décision est notée dans un journal d'audit de 32 entrées en mémoire.
 
 ### 4.2 Vérification de l'étiquette avec SPARKNaCl
 
@@ -168,7 +168,7 @@ Ahmed a mesuré le temps d'une vérification avec le compteur de cycles DWT, lu 
 
 - P1 (aucune erreur à l'exécution) : le code C utilise des tableaux de taille fixe et des écritures bornées, mais il n'est pas prouvé. Seule la bibliothèque SPARKNaCl l'est.
 - P2 (jamais de verts en conflit) : garantie par la construction, puisqu'une seule variable de phase commande les DEL. Jamais observée en défaut dans les essais.
-- P3 (jaune et tout-rouge assez longs) : respectée en fonctionnement normal et pendant les urgences, mais pas à l'entrée du mode sécurité, qui met la phase à 0 tout de suite (section 6.10).
+- P3 (jaune et tout-rouge assez longs) : respectée en fonctionnement normal et pendant les urgences, mais pas à l'entrée du mode sécurité, qui met la phase à 0 tout de suite (section 6.11).
 - P4 (la préemption ne coupe pas un jaune) : respectée, testée avec H5 (20 jaunes et 20 tout-rouges complets).
 - P5 (la préemption ne coupe pas une traversée piétonne) : les traversées sont codées, mais aucun essai n'a combiné une urgence et une traversée.
 - P6 (urgence acceptée seulement si elle est authentifiée) : codée avec SPARKNaCl et l'auto-test du démarrage, testée avec H7 (30 sur 30).
@@ -189,6 +189,7 @@ Les hypothèses H1 à H7 et les facteurs, niveaux et répétitions prévus sont 
 - 25 novembre : première liaison qui marche entre le Pi et le STM32 (`data/role-a/link/link_cycle_ok.csv`).
 - 2 décembre : H7, H3 et H5 (`data/role-a/link/`, avec toute la sortie du terminal dans `dec2_session.txt`).
 - 7 décembre : H2 (`data/role-a/H2/`) et H6 (`data/role-a/H6/`), avec des voitures sur la maquette.
+- Tournage de la vidéo de démonstration (données déposées le 10 décembre, `data/role-a/demo/`) : six séances avec le programme normal du Pi, dont deux avec l'auto de police (`demo_urgence.csv`, `demo_urgence2.csv`) et deux avec les boutons piétons (`demo_pietons.csv`, `ped_fix.csv`). Dans ces journaux, l'heure vient de l'horloge du Pi, pas de celle du STM32 ; elle est précise à environ 10 ms.
 
 H4 a été mesurée par Jessy sur le Pi seul les 21 et 22 novembre (`data/role-a/H4/`), et le test de comptage des voitures a été fait le 21 novembre.
 
@@ -206,15 +207,16 @@ Les essais ont utilisé trois scripts écrits par Jessy : `h7_test.py` (demandes
 
 - H1 (sûreté face aux fautes) : pas faite sur la vraie carte. Le banc de fautes a seulement tourné contre le faux STM32.
 - H2 (efficacité sur la maquette) : confirmée sur un petit essai. Avec les mêmes voitures, max-pressure a réduit l'attente totale de 39 % (de 866 à 524 auto-secondes sur les trois dispositions), avec une seule répétition.
-- H3 (perte du Pi) : confirmée. Le STM32 est passé en rouge clignotant dans les 6 coupures sur 6, et il est revenu par le tout-rouge à la 10e trame valide dans les 8 cas sur 8. Mais l'entrée en mode sécurité n'attend pas la fin du jaune (section 6.10).
+- H3 (perte du Pi) : confirmée. Le STM32 est passé en rouge clignotant dans les 6 coupures sur 6, et il est revenu par le tout-rouge à la 10e trame valide dans les 8 cas sur 8. Mais l'entrée en mode sécurité n'attend pas la fin du jaune (section 6.11).
 - H4 (gigue du battement sur le Pi) : confirmée sous charge saturante. Le pire écart passe de 13,75 ms à 0,94 ms avec l'isolation.
 - H5 (préemption) : confirmée. Les 10 demandes d'urgence sur 10 ont obtenu leur vert en environ 3,1 s, avec le jaune et le tout-rouge complets à chaque fois.
-- H6 (détection des urgences par la caméra) : confirmée en partie. 18 alertes de l'auto de police, 17 acceptées par le STM32, et le vert sur le bon axe en 3,1 s à chaque fois que la route était au rouge. Mais une deuxième session a produit 4 alertes que nous ne pouvons pas expliquer, toutes refusées par le STM32 à cause du compteur des urgences (section 6.10).
+- H6 (détection des urgences par la caméra) : confirmée en partie. 18 alertes de l'auto de police, 17 acceptées par le STM32, et le vert sur le bon axe en 3,1 s à chaque fois que la route était au rouge. Pendant le tournage de la démo, 26 autres alertes, toutes acceptées. Mais une session du 7 décembre a produit 4 alertes que nous ne pouvons pas expliquer, toutes refusées par le STM32 à cause du compteur des urgences (section 6.11).
 - H7 (préemption falsifiée ou rejouée) : confirmée. Les 30 demandes sur 30 ont reçu la décision attendue.
+- Boutons piétons (hors des hypothèses de départ) : 4 traversées pendant le tournage de la démo, chacune avec un jaune de 2 s et 7 s de tout-rouge, dont 5 s de traversée (section 6.10).
 
 ### 6.2 H1 : sûreté face aux fautes
 
-H1 n'a pas été testée sur la vraie carte. Le banc de fautes (`tools/banc/banc_fautes.py`) a besoin d'une deuxième connexion série au STM32, à la place du Pi, et nous n'avions ni adaptateur USB-série ni le temps de le lancer depuis le Pi. Le banc a tourné contre le faux STM32 avec les mêmes réglages que la vraie carte (jaune de 2 s, tout-rouge de 1 s, code 06 en mode sécurité) : toutes ses vérifications passent, et il détecte les bugs que nous avons ajoutés exprès. Ça montre que le banc fonctionne, mais pas que la vraie carte résiste aux fautes. Pour la vraie carte, les arguments pour H1 sont la construction du moniteur (section 4) et les résultats indirects de H3, H5 et H7 : dans les journaux de l'essai du 25 novembre et de tous les essais du 2 décembre, nous avons vérifié 153 changements de phase. Les 43 jaunes ont tous duré au moins 2 s, et les seuls changements hors de la séquence permise sont 6 entrées directes en mode sécurité depuis un vert (section 6.10).
+H1 n'a pas été testée sur la vraie carte. Le banc de fautes (`tools/banc/banc_fautes.py`) a besoin d'une deuxième connexion série au STM32, à la place du Pi, et nous n'avions ni adaptateur USB-série ni le temps de le lancer depuis le Pi. Le banc a tourné contre le faux STM32 avec les mêmes réglages que la vraie carte (jaune de 2 s, tout-rouge de 1 s, code 06 en mode sécurité) : toutes ses vérifications passent, et il détecte les bugs que nous avons ajoutés exprès. Ça montre que le banc fonctionne, mais pas que la vraie carte résiste aux fautes. Pour la vraie carte, les arguments pour H1 sont la construction du moniteur (section 4) et les résultats indirects de H3, H5 et H7 : dans les journaux de l'essai du 25 novembre et de tous les essais du 2 décembre, nous avons vérifié 153 changements de phase. Les 43 jaunes ont tous duré au moins 2 s, et les seuls changements hors de la séquence permise sont 6 entrées directes en mode sécurité depuis un vert (section 6.11).
 
 ### 6.3 H2 : efficacité sur la maquette
 
@@ -240,7 +242,7 @@ La sortie du mode sécurité s'est passée exactement comme prévu (EX03) à cha
 
 Figure 3 : phase indiquée par le STM32 pendant l'essai du fil débranché (`docs/figures/fig-h3-reprise.png`). Les points bleus sont les trames acceptées, les croix orange les trames refusées en mode sécurité.
 
-La vidéo montre que seules les DEL rouges clignotent en mode sécurité. Mais elle montre aussi un problème quand la coupure arrive au début d'un jaune : le jaune ne dure qu'environ 0,4 s avant que le rouge clignotant commence (mesuré à 10 images par seconde autour de la coupure). La même chose apparaît dans les journaux de la section 6.10, où le STM32 est passé directement d'un vert au mode sécurité. Le mode sécurité commence dès que les 300 ms sont écoulées, sans finir le dégagement.
+La vidéo montre que seules les DEL rouges clignotent en mode sécurité. Mais elle montre aussi un problème quand la coupure arrive au début d'un jaune : le jaune ne dure qu'environ 0,4 s avant que le rouge clignotant commence (mesuré à 10 images par seconde autour de la coupure). La même chose apparaît dans les journaux de la section 6.11, où le STM32 est passé directement d'un vert au mode sécurité. Le mode sécurité commence dès que les 300 ms sont écoulées, sans finir le dégagement.
 
 ### 6.5 H4 : gigue du battement sur le Pi
 
@@ -269,7 +271,9 @@ Figure 6 : alertes de l'auto de police (avec la route) et phase affichée par le
 
 Ce qui manque. Les journaux montrent les alertes, pas les essais où l'auto a été posée sans être vue. Sans la feuille d'essais, nous ne pouvons pas compter les détections manquées ni dire si chaque alerte donnait bien la route où l'auto était posée. Le délai entre la pose de l'auto et l'alerte n'a pas été chronométré ; le 21 novembre, Jessy avait mesuré moins d'une seconde.
 
-Les fausses alertes. Une deuxième session (`h6_false_alarms_dec7.csv`, environ 3 minutes), prévue pour les objets qui ne doivent rien déclencher, a produit 4 alertes (trois à l'est, une au sud). Nous ne savons pas quel objet était sur la maquette à ces moments. Si c'étaient des objets sans gyrophare, ce sont 4 fausses alertes en 3 minutes, ce qui est trop pour un vrai carrefour. Le STM32 a refusé les 4 avec `REJ 03`, mais pas pour une bonne raison : le programme du Pi avait été relancé et ses numéros de séquence étaient repartis de 0, donc le STM32 a pris ces demandes pour des rejeux (section 6.10). Après chaque refus, le carrefour est passé en mode sécurité pendant environ 6 s, trois fois directement depuis un vert, sans jaune.
+Les fausses alertes. Une deuxième session (`h6_false_alarms_dec7.csv`, environ 3 minutes), prévue pour les objets qui ne doivent rien déclencher, a produit 4 alertes (trois à l'est, une au sud). Nous ne savons pas quel objet était sur la maquette à ces moments. Si c'étaient des objets sans gyrophare, ce sont 4 fausses alertes en 3 minutes, ce qui est trop pour un vrai carrefour. Le STM32 a refusé les 4 avec `REJ 03`, mais pas pour une bonne raison : le programme du Pi avait été relancé et ses numéros de séquence étaient repartis de 0, donc le STM32 a pris ces demandes pour des rejeux (section 6.11). Après chaque refus, le carrefour est passé en mode sécurité pendant environ 6 s, trois fois directement depuis un vert, sans jaune.
+
+Les séances de la démo. Pendant le tournage de la vidéo, la caméra a donné 26 autres alertes de gyrophare, sur les quatre branches (`demo_urgence.csv` et `demo_urgence2.csv`). Le STM32 a accepté les 26. Quand la route de l'alerte était déjà au vert, elle l'est restée ; sinon, le vert est arrivé en 3,1 s au plus, après le jaune et le tout-rouge. Deux fois, deux alertes sur deux axes en conflit sont arrivées à moins d'une seconde d'intervalle : le vert est allé à un des axes, et l'autre a attendu 18,1 s dans un cas et 24,7 s dans l'autre. Le protocole ne dit pas quelle urgence passe en premier dans ce cas ; c'est la dernière demande reçue qui l'emporte. Dans ces séances, les 59 jaunes ont duré au moins 2,0 s, et aucun changement de phase n'est sorti de la séquence permise.
 
 La sirène n'a pas été testée sur la maquette : le micro n'est pas pris en charge par QNX sur le Pi. Le classificateur seul a un rappel moyen de 0,75, une AUC de 0,95 et 4 % de fausses alertes hors ligne.
 
@@ -287,13 +291,21 @@ Un premier essai a donné 20 sur 30 : les demandes valides ont été refusées a
 
 La commande max-pressure décide à partir du nombre de voitures, donc nous avons vérifié le comptage avant H2. Sur 13 dispositions fixes de la maquette (de la planche vide à 5 voitures), la caméra a compté juste sur toutes les branches dans 11 dispositions. Les deux erreurs étaient des surcomptages (3 voitures comptées comme 4, et 4 voitures comptées comme 9), parce qu'une voiture était vue en plusieurs morceaux. Après avoir regroupé les morceaux, les deux dispositions ratées ont été refaites et comptées juste, ainsi qu'une nouvelle disposition (3 sur 3 après la correction). Sur l'ensemble des branches, 48 comptes sur 52 étaient exacts. Les voitures ne bougeaient pas, le test a été fait en une seule séance avec le même éclairage, et seulement 3 dispositions ont été essayées après la correction.
 
-### 6.10 Problèmes trouvés par les essais
+### 6.10 Boutons piétons
+
+Les deux boutons ont été essayés pendant deux séances du tournage de la démo (`demo_pietons.csv`, environ 6 minutes, et `ped_fix.csv`, environ 1 minute). Le Pi ne voit pas les appuis : nous retrouvons les traversées dans les phases renvoyées par le STM32, comme un tout-rouge beaucoup plus long que d'habitude.
+
+Il y a eu 4 traversées, deux depuis le vert nord-sud et deux depuis le vert est-ouest. À chaque fois, le vert avant la traversée a duré au moins 10 s, le minimum, puis il y a eu un jaune de 2,0 s et un tout-rouge de 7,0 s : 1 s de dégagement, 5 s de traversée et 1 s de plus avant de rendre le vert. Après la traversée, le vert est revenu au même axe, parce que la commande de l'IA demandait encore cet axe.
+
+Ces essais montrent que la traversée respecte le dégagement, mais ils sont courts : 4 traversées, sans mesure du temps d'attente du piéton (l'heure de l'appui n'est pas notée), et sans urgence pendant une traversée (propriété P5, section 4.3).
+
+### 6.11 Problèmes trouvés par les essais
 
 Les essais ont trouvé trois problèmes que le document du protocole ne montrait pas. Les deux premiers sont réapparus le 7 décembre, ce qui montre qu'ils n'étaient pas encore corrigés.
 
 Le mode sécurité n'attend pas la fin du dégagement. Quand la liaison est perdue pendant un vert ou un jaune, le STM32 passe en rouge clignotant dès que les 300 ms sont écoulées, sans finir le jaune et le tout-rouge. On l'a vu dans la vidéo (un jaune d'environ 0,4 s) et dans les journaux du premier essai de préemption depuis le nord, où le STM32 est passé du vert est-ouest au mode sécurité après 302 ms, cinq fois sur cinq, puis dans la deuxième session H6, trois fois. C'est ce que dit l'exigence telle qu'elle est écrite (rouge clignotant après 300 ms), mais ça va contre la règle qui veut qu'un jaune dure toujours au moins le minimum, et un conducteur aurait un jaune très court ou pas de jaune du tout avant le rouge. Une correction possible : finir le jaune et le tout-rouge avant de clignoter.
 
-Le compteur des urgences n'est pas remis à zéro après un redémarrage. Dans ce même premier essai depuis le nord, toutes les demandes d'urgence ont été refusées comme des rejeux. Le test recommençait ses numéros de séquence à 30000, en dessous de la dernière urgence de l'essai depuis l'ouest (environ 30400), et le STM32 garde le numéro de la dernière urgence acceptée même après une perte de liaison. Les vraies urgences ont été refusées, et comme seules des trames refusées arrivaient, le STM32 est tombé en mode sécurité. Après une remise à zéro de la carte, le même essai a réussi 5 fois sur 5. Le 7 décembre, c'est exactement ce qui est arrivé après un redémarrage du programme du Pi : les 4 demandes d'urgence de la deuxième session H6 ont été refusées comme des rejeux. Jessy a proposé de remettre ce compteur à zéro quand la liaison est perdue : la protection contre le rejeu recommence alors, mais seulement après le mode sécurité et 10 trames valides. C'est la même faiblesse que la faille du tour complet de la section 3.4 : un compteur d'urgence comparé comme un simple nombre, sans époque.
+Le compteur des urgences n'est pas remis à zéro après un redémarrage. Dans ce même premier essai depuis le nord, toutes les demandes d'urgence ont été refusées comme des rejeux. Le test recommençait ses numéros de séquence à 30000, en dessous de la dernière urgence de l'essai depuis l'ouest (environ 30400), et le STM32 garde le numéro de la dernière urgence acceptée même après une perte de liaison. Les vraies urgences ont été refusées, et comme seules des trames refusées arrivaient, le STM32 est tombé en mode sécurité. Après une remise à zéro de la carte, le même essai a réussi 5 fois sur 5. Le 7 décembre, c'est exactement ce qui est arrivé après un redémarrage du programme du Pi : les 4 demandes d'urgence de la deuxième session H6 ont été refusées comme des rejeux. Jessy a proposé de remettre ce compteur à zéro quand la liaison est perdue : la protection contre le rejeu recommence alors, mais seulement après le mode sécurité et 10 trames valides. C'est la même faiblesse que la faille du tour complet de la section 3.4 : un compteur d'urgence comparé comme un simple nombre, sans époque. L'équipe indique avoir corrigé ce problème après le 7 décembre et l'avoir revérifié sur la carte. Le code corrigé n'est pas encore dans le dépôt : la branche du STM32, déposée le 10 décembre, garde encore le numéro de la dernière urgence après une perte de liaison. Nous ne pouvons donc pas décrire ce correctif ici.
 
 Les scripts de test doivent respecter le réchauffement. Le premier essai H7 a échoué parce que le test envoyait moins de 10 trames avant ses demandes. Ce n'est pas une faute de la carte, mais ça montre que chaque test doit commencer par faire sortir le STM32 du mode sécurité, comme le fait notre banc avec 1,5 s de trames normales.
 
@@ -349,9 +361,9 @@ Comme le montrent Ghena et al. pour les vrais carrefours [4], la sûreté ne gar
 
 Les essais montrent que la vraie carte se comporte comme prévu dans les cas que nous avons testés, mais plusieurs points restent ouverts.
 
-Ce qui n'a pas été montré. H1, la sûreté face aux fautes injectées, n'a pas été testée sur la vraie carte : le banc de fautes n'a tourné que contre le faux STM32. Pour H2, nous n'avons qu'une seule répétition, sans nouvelles arrivées de voitures. Pour H6, nous n'avons ni le nombre de détections manquées, ni d'explication pour les 4 alertes de la deuxième session, et la sirène n'a pas été testée sur la maquette. 
+Ce qui n'a pas été montré. H1, la sûreté face aux fautes injectées, n'a pas été testée sur la vraie carte : le banc de fautes n'a tourné que contre le faux STM32. Pour H2, nous n'avons qu'une seule répétition, sans nouvelles arrivées de voitures. Pour H6, nous n'avons ni le nombre de détections manquées, ni d'explication pour les 4 alertes de la deuxième session, et la sirène n'a pas été testée sur la maquette. Pour les boutons piétons, nous n'avons que 4 traversées, sans l'heure des appuis. 
 
-Ce qu'il faut corriger. Deux problèmes ont été vus le 2 décembre puis revus le 7 décembre. D'abord, le mode sécurité doit finir le jaune et le tout-rouge avant de clignoter, au lieu de couper le dégagement. Ensuite, le numéro de la dernière urgence acceptée doit être remis à zéro, ou mieux, protégé par une époque, pour qu'un redémarrage du Pi ne fasse pas refuser les vraies urgences. Après ces corrections, il faudrait refaire H3 et H5 pour vérifier qu'elles n'ont rien cassé.
+Ce qu'il faut corriger. Deux problèmes ont été vus le 2 décembre puis revus le 7 décembre. D'abord, le mode sécurité doit finir le jaune et le tout-rouge avant de clignoter, au lieu de couper le dégagement. Ensuite, le numéro de la dernière urgence acceptée doit être remis à zéro, ou mieux, protégé par une époque, pour qu'un redémarrage du Pi ne fasse pas refuser les vraies urgences. L'équipe dit avoir corrigé ce deuxième problème, mais le correctif doit encore être déposé dans la branche du STM32. Après ces corrections, il faudrait refaire H3 et H5 pour vérifier qu'elles n'ont rien cassé.
 
 Travail futur. Ajouter un compteur d'époque, tiré au hasard à chaque démarrage, dans le calcul de l'étiquette : ça fermerait à la fois le rejeu après un tour complet des numéros et le problème du redémarrage. Lancer le banc de fautes sur la vraie carte, depuis le Pi ou avec un adaptateur USB-série. Refaire H2 avec plusieurs répétitions et des voitures qui arrivent pendant l'essai, et H6 avec une feuille d'essais remplie, pour compter les détections manquées et les fausses alertes. Faire marcher la sirène sur le Pi pour tester la fusion de la caméra et du son. Enfin, réécrire la logique du moniteur en SPARK et la prouver avec GNATprove, comme prévu au départ : au moins l'absence d'erreurs à l'exécution (P1), les verts en conflit (P2) et les durées minimales (P3).
 
