@@ -226,3 +226,25 @@ Lundi 23 nov. avec Ahmed :
 
 Ensuite : campagnes H2 (`--fixed-cycle 30` contre pression maximale), partitions QNX et gigue
 (H4), sirène sur le Pi en option, rédaction.
+
+## 2026-11-25 au 2026-12-17 — Résumé (ajouté le 19 déc.)
+
+Après le 21 nov., le détail de chaque séance est dans les README des données plutôt qu'ici.
+Ce résumé renvoie vers eux.
+
+- **25 nov.** — Première liaison Pi ↔ STM32 qui marche, cycle complet des phases
+  (`data/role-a/link/README.md`, `link_cycle_ok.csv`).
+- **2 déc.** — H7 30/30 (10 urgences valides acceptées, 10 MAC forgés et 10 rejeux refusés,
+  aller-retour ≈ 9 ms), H3 6/6 (5 arrêts du Pi + 1 fil débranché), H5 5/5 depuis O et 5/5 depuis N
+  (≈ 3,15 s, dont 3 s de jaune et tout-rouge). Problème du compteur anti-rejeu après redémarrage
+  du Pi (`data/role-a/link/README.md`).
+- **7 déc.** — Boucle complète J3 (caméra → Pi → STM32 → feux), essais pilotes H2, essais de
+  vision H6 et fausses alertes (`data/role-a/H2/`, `data/role-a/H6/`, `data/role-a/j3/`).
+- **10 déc.** — Prises de la vidéo de démonstration (`data/role-a/demo/`).
+- **17 déc.** — Présentation.
+
+H4 (21-22 nov.) : voir `role-a/h4/README.md` et `data/role-a/H4/README.md`.
+
+Pas testé : H1 sur le matériel (pas de campagne de fautes de l'IA sur la vraie carte), la fusion
+vision + audio (H6), la sirène sur le Pi.
+

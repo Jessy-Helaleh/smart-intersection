@@ -10,6 +10,59 @@ Every dated decision the project plan calls for, plus any other team decision wo
 **Why:** the reason / context
 **Made by:** who was involved
 ```
+> **Note du 19 déc. 2026.** Les entrées du 24 nov. au 10 déc. ont été ajoutées le 19 déc. à partir
+> des commits, des fichiers de données et des README de `data/role-a/`. Elles n'avaient pas été
+> écrites ici au moment des faits. Le journal complet de l'équipe est dans `decision.md` sur `main`.
+
+### 2026-12-10 — Vidéo de la démonstration (plan B)
+**Decision:** La démonstration (trafic adaptatif, ambulance, demande forgée refusée, Pi débranché,
+boutons piétons) est filmée et montrée pendant la présentation. Journaux des prises dans
+`data/role-a/demo/`.
+**Why:** Plan, semaine 12 : plan B en vidéo si le direct échoue.
+**Made by:** équipe *(reconstitué — commit `d73c40d`)*
+
+---
+
+### 2026-12-07 — H2 sur la maquette : pilote seulement
+**Decision:** H2 sur la maquette est présentée comme un pilote (une répétition par profil). Le
+résultat quantitatif de H2 reste SUMO (−60 %). Détails et écarts avec le plan :
+`data/role-a/H2/README.md` sur `role-c-daniella`.
+**Why:** 2 voitures par route au plus sur la maquette, et le temps manquait pour les répétitions.
+**Made by:** équipe *(reconstitué — commit `86a78c4`)*
+
+---
+
+### 2026-12-07 — H6 : essais vision seulement
+**Decision:** H6 est rapportée avec les essais de vision du 7 déc. (gyrophare, fausses alertes) et
+l'évaluation hors ligne de la sirène (AUC 0,95). La fusion vision + audio sur la maquette n'est
+pas terminée.
+**Why:** Pas de micro sous QNX (9 nov.); le son du portable n'a pas été intégré à la boucle à temps.
+**Made by:** Jessy *(reconstitué — commits `86a78c4`, `1c218e4`)*
+
+---
+
+### 2026-12-02 — Compteur anti-rejeu après redémarrage du Pi
+**Decision:** Avant chaque série d'essais et la démo, on fait RESET sur la Nucleo avant de lancer
+`pi_link`. Correction proposée dans `main.c` (`CheckLinkTimeout`) : remettre à zéro le compteur
+des urgences à la perte du lien.
+**Why:** Le STM32 garde le dernier numéro d'urgence après une perte du lien; après un redémarrage
+du Pi, toutes les urgences sont refusées comme rejeu. Détails : `data/role-a/link/README.md`.
+Le problème est revenu le 7 déc. (les 4 urgences de la deuxième séance H6 refusées). L'équipe
+indique l'avoir corrigé après le 7 déc., mais le code corrigé n'est pas encore dans le dépôt
+(rapport final, section 6.11).
+**Made by:** Jessy et Ahmed
+
+---
+
+### 2026-11-24 — Étiquette d'authentification des urgences
+**Decision:** HMAC-SHA-256 tronqué à 64 bits sur les octets 1 à 34 de `$TL` (virgule comprise),
+clé de 32 octets partagée (`mac_key.txt`, hors Git). Vérifié par SPARKNaCl sur le STM32.
+**Why:** Une signature ne rentre pas dans la trame de 57 octets; Poly1305 demande un nonce par
+message. Repris dans le protocole v2 de Daniella.
+**Made by:** Jessy (schéma), Ahmed (STM32), Daniella (protocole v2)
+
+---
+
 ### 2026-11-21 — H4 : pas de partitionnement adaptatif sous QNX 8.0
 **Decision:** H4 est mesurée avec les mécanismes d'isolation de QNX 8 au lieu du partitionnement
 adaptatif : battement de cœur (`pi_link.py`) à priorité 40 FIFO sur le cœur 0 ; inférence
