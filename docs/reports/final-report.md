@@ -84,6 +84,8 @@ To choose which phase to propose, we tested a "max-pressure" controller in SUMO,
 
 Current status (December 6): the camera works under QNX and counts the cars on each approach (section 6.9). The Pi runs a fixed cycle or max-pressure, sends authenticated emergency requests, and logs every frame and reply. The siren classifier is trained (mean recall 0.75 on UrbanSound8K) but was not yet used in the trials on the model.
 
+We also tried a learned version of the car detector. On October 29, a pre-trained YOLOv8n was retrained on 87 phone photos of the model (528 cars, car class only; 70 photos for training and 17 for validation). On validation, it reaches a precision of 0.999, a recall of 1.000 and a mAP50 of 0.995 (`vision/results/experiments.md`). These values are too optimistic: the validation photos come from the same session as the training photos and look very much like them, and they do not come from the Pi's camera. This detector could not run on the Pi, because Python on QNX has neither numpy nor onnxruntime (`decision.md`). Counting on the model therefore uses simple image processing: a reference image of the empty model, compared in one zone per approach.
+
 ### 3.3 STM32 and monitor (role B)
 
 The STM32 is a NUCLEO-L552ZE-Q board, programmed in C with STM32CubeIDE. (The initial plan used a Nucleo-H563ZI.) It handles five phases:
@@ -152,7 +154,7 @@ For each complete frame, the monitor runs the following checks, in this order:
 
 A frame that passes all of this is valid. If the monitor is in safe mode, it answers `REJ 06` and counts valid frames; at the 10th in a row, it leaves safe mode through all-red. Otherwise, it answers `ACC 00` and takes the requested phase into account.
 
-The lights follow a five-state machine (0 all-red, 1 north-south green, 2 north-south yellow, 3 east-west green, 4 east-west yellow). A green can only go to the yellow of its axis, a yellow only to all-red, and all-red only to a green. Yellow lasts at least 2 s and all-red at least 1 s. A green lasts at least 10 s, except during an emergency: the current green then goes to yellow right away, but the yellow and all-red are kept. The twelve LEDs are driven from this single phase variable, which makes it impossible by construction to light two conflicting greens.
+The lights follow a five-state machine (0 all-red, 1 north-south green, 2 north-south yellow, 3 east-west green, 4 east-west yellow). A green can only go to the yellow of its axis, a yellow only to all-red, and all-red only to a green. Yellow lasts at least 2 s and all-red at least 1 s. A green lasts at least 10 s (a minimum added to the STM32 after December 7, section 6.10), except during an emergency: the current green then goes to yellow right away, but the yellow and all-red are kept. The twelve LEDs are driven from this single phase variable, which makes it impossible by construction to light two conflicting greens.
 
 If no valid frame arrives for 300 ms, the monitor enters safe mode: the four reds flash (500 ms on, 500 ms off) and everything else is off. The monitor also handles two pedestrian push buttons, one per axis, with a 30 ms debounce: a press is served at the end of the minimum green: yellow, 1 s of all-red, 5 s of crossing with all lights red, then 1 more second of all-red before the next green. A press is ignored in safe mode, and it waits while an emergency is active. Each decision is written to a 32-entry audit log in memory.
 
@@ -188,7 +190,7 @@ The hypotheses H1 to H7 and the planned factors, levels and repetitions are in `
 
 - November 25: first working link between the Pi and the STM32 (`data/role-a/link/link_cycle_ok.csv`).
 - December 2: H7, H3 and H5 (`data/role-a/link/`, with the full terminal output in `dec2_session.txt`).
-- December 7: H2 (`data/role-a/H2/`) and H6 (`data/role-a/H6/`), with cars on the model.
+- December 7: H2 (`data/role-a/H2/`) and H6 (`data/role-a/H6/`), with cars on the model. The same day, the full loop of milestone J3 ran end to end for about 3 minutes: the camera counts the cars, the Pi proposes phases with max-pressure and the STM32 drives the lights (`data/role-a/j3/dec7_j3.csv`).
 - Filming of the demonstration video (data committed on December 10, `data/role-a/demo/`): six sessions with the normal Pi program, two of them with the police car (`demo_urgence.csv`, `demo_urgence2.csv`) and two with the pedestrian buttons (`demo_pietons.csv`, `ped_fix.csv`). In these logs, the time comes from the Pi's clock, not the STM32's; it is accurate to about 10 ms.
 
 H4 was measured by Jessy on the Pi alone on November 21 and 22 (`data/role-a/H4/`), and the car-counting test was done on November 21.
@@ -212,6 +214,7 @@ The tests used three scripts written by Jessy: `h7_test.py` (valid, forged and r
 - H5 (preemption): supported. 10 of 10 emergency requests got their green in about 3.1 s, with the full yellow and all-red every time.
 - H6 (emergency detection by the camera): partly supported. 18 alerts for the police car, 17 accepted by the STM32, and the green on the right axis after 3.1 s every time its approach was red. During the filming of the demo, 26 more alerts, all accepted. But a December 7 session produced 4 alerts we cannot explain, all refused by the STM32 because of the emergency counter (section 6.11).
 - H7 (forged and replayed preemption): supported. 30 of 30 requests decided as expected.
+- Minimum green (outside the initial hypotheses): on the board, no green shorter than 10 s during the filming of the demo (section 6.10).
 - Pedestrian buttons (outside the initial hypotheses): 4 crossings during the filming of the demo, each with a 2 s yellow and 7 s of all-red, including 5 s of crossing (section 6.10).
 
 ### 6.2 H1: safety under faults
@@ -287,13 +290,17 @@ Figure 7: round trip for each emergency request (`docs/figures/fig-h7-rtt.png`).
 
 A first run gave 20 of 30: the valid requests were refused with reason 06 (safe mode). The test script sent only 5 normal frames before each round, while the STM32 needs 10 to leave safe mode. The script was fixed to send 15 frames, and the second run is the result above. This first run is kept in the session log.
 
+A second H7 run, done during the filming of the demo (`demo_h7.csv`, 3 rounds), is not valid. The 3 valid requests were refused with reason 06, because the STM32 was still in safe mode; we do not know why, since the corrected script sends 15 normal frames before each round. The forged and replayed requests were refused, mostly with reason 03, but one replayed request got reason 06 and one forged request got no valid reply. The H7 result remains the one of December 2 (30 of 30).
+
 ### 6.9 Car counting by the camera
 
 Max-pressure decides from the car counts, so we checked the counting before H2. On 13 still setups of the model (from an empty board to 5 cars), the camera counted every approach correctly in 11 setups. Both errors were over-counts (3 cars counted as 4, and 4 cars counted as 9), caused by a car being seen as several pieces. After joining the pieces, the two failing setups were run again and counted correctly, as was one new setup (3 of 3 after the fix). Over all approaches, 48 of 52 counts were exact. The cars were not moving, the test was done in a single session and lighting, and only 3 setups were tried after the fix.
 
-### 6.10 Pedestrian buttons
+### 6.10 Minimum green and pedestrian buttons
 
-The two buttons were tried during two sessions of the demo filming (`demo_pietons.csv`, about 6 minutes, and `ped_fix.csv`, about 1 minute). The Pi does not see the presses: we find the crossings in the phases reported by the STM32, as an all-red much longer than usual.
+The 10 s minimum green. In the full J3 loop of December 7, some greens were very short: 1.9 s and 6.9 s for the north-south axis, 2.0 s and 4.9 s for the east-west axis. The STM32 did not enforce a minimum green yet. The 10 s minimum was added afterwards, and checked during the filming of the demo (`demo_vertmax.csv`, about 3 minutes, with max-pressure): the 9 complete greens last between 10.0 and 24.8 s, the yellows 2.0 to 2.1 s and the all-reds 1.0 s. The STM32 accepted 1,745 frames; the other 9, at startup, were refused with reason 06.
+
+The pedestrian buttons. The two buttons were tried during two sessions of the demo filming (`demo_pietons.csv`, about 6 minutes, and `ped_fix.csv`, about 1 minute). The Pi does not see the presses: we find the crossings in the phases reported by the STM32, as an all-red much longer than usual.
 
 There were 4 crossings, two from the north-south green and two from the east-west green. Each time, the green before the crossing lasted at least 10 s, the minimum, followed by a 2.0 s yellow and 7.0 s of all-red: 1 s of clearance, 5 s of crossing and 1 more second before giving back the green. After the crossing, the green went back to the same axis, because the AI controller was still asking for it.
 

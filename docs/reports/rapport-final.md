@@ -84,6 +84,8 @@ Pour choisir la phase à proposer, nous avons testé dans SUMO une commande « m
 
 État actuel (6 décembre) : la caméra fonctionne sous QNX et compte les voitures sur chaque branche (section 6.9). Le Pi fait tourner un cycle fixe ou la commande max-pressure, envoie des demandes d'urgence authentifiées, et note chaque trame et chaque réponse. Le classificateur de sirènes est entraîné (rappel moyen de 0,75 sur UrbanSound8K), mais il n'a pas encore servi dans les essais sur la maquette.
 
+Nous avons aussi essayé une version apprise du détecteur de voitures. Le 29 octobre, un YOLOv8n pré-entraîné a été réentraîné sur 87 photos de la maquette prises au téléphone (528 voitures, classe voiture seulement ; 70 photos pour l'entraînement et 17 pour la validation). Sur la validation, il obtient une précision de 0,999, un rappel de 1,000 et un mAP50 de 0,995 (`vision/results/experiments.md`). Ces valeurs sont trop optimistes : les photos de validation viennent de la même séance que celles d'entraînement et se ressemblent beaucoup, et elles ne viennent pas de la caméra du Pi. Ce détecteur n'a pas pu tourner sur le Pi, parce que Python sous QNX n'a ni numpy ni onnxruntime (`decision.md`). Le comptage sur la maquette utilise donc un traitement d'image simple : une image de référence de la maquette vide, comparée dans une zone par branche.
+
 ### 3.3 STM32 et moniteur (rôle B)
 
 Le STM32 est une carte NUCLEO-L552ZE-Q, programmée en C avec STM32CubeIDE. (Le plan de départ prévoyait une Nucleo-H563ZI.) Il gère cinq phases :
@@ -152,7 +154,7 @@ Le moniteur tourne sur la NUCLEO-L552ZE-Q, dans une tâche FreeRTOS qui fait un 
 
 Une trame qui passe tout ça est valide. Si le moniteur est en mode sécurité, il répond `REJ 06` et compte les trames valides ; à la 10e de suite, il sort du mode sécurité par le tout-rouge. Sinon, il répond `ACC 00` et prend en compte la phase demandée.
 
-Les feux suivent une machine à cinq états (0 tout-rouge, 1 vert nord-sud, 2 jaune nord-sud, 3 vert est-ouest, 4 jaune est-ouest). Un vert ne peut aller qu'au jaune de son axe, un jaune qu'au tout-rouge, et le tout-rouge qu'à un vert. Le jaune dure au moins 2 s et le tout-rouge au moins 1 s. Un vert dure au moins 10 s, sauf pendant une urgence : le vert en cours passe alors tout de suite au jaune, mais le jaune et le tout-rouge sont gardés. Les douze DEL sont commandées à partir de cette seule variable de phase, ce qui empêche par construction d'allumer deux verts en conflit.
+Les feux suivent une machine à cinq états (0 tout-rouge, 1 vert nord-sud, 2 jaune nord-sud, 3 vert est-ouest, 4 jaune est-ouest). Un vert ne peut aller qu'au jaune de son axe, un jaune qu'au tout-rouge, et le tout-rouge qu'à un vert. Le jaune dure au moins 2 s et le tout-rouge au moins 1 s. Un vert dure au moins 10 s (minimum ajouté au STM32 après le 7 décembre, section 6.10), sauf pendant une urgence : le vert en cours passe alors tout de suite au jaune, mais le jaune et le tout-rouge sont gardés. Les douze DEL sont commandées à partir de cette seule variable de phase, ce qui empêche par construction d'allumer deux verts en conflit.
 
 Si aucune trame valide n'arrive pendant 300 ms, le moniteur passe en mode sécurité : les quatre rouges clignotent (500 ms allumés, 500 ms éteints) et tout le reste est éteint. Le moniteur gère aussi deux boutons piétons, un par axe, avec un anti-rebond de 30 ms : un appui est servi à la fin du vert minimal : jaune, tout-rouge d'1 s, 5 s de traversée avec tous les feux au rouge, puis encore 1 s de tout-rouge avant le vert suivant. Un appui est ignoré en mode sécurité, et il attend tant qu'une urgence est en cours. Chaque décision est notée dans un journal d'audit de 32 entrées en mémoire.
 
@@ -188,7 +190,7 @@ Les hypothèses H1 à H7 et les facteurs, niveaux et répétitions prévus sont 
 
 - 25 novembre : première liaison qui marche entre le Pi et le STM32 (`data/role-a/link/link_cycle_ok.csv`).
 - 2 décembre : H7, H3 et H5 (`data/role-a/link/`, avec toute la sortie du terminal dans `dec2_session.txt`).
-- 7 décembre : H2 (`data/role-a/H2/`) et H6 (`data/role-a/H6/`), avec des voitures sur la maquette.
+- 7 décembre : H2 (`data/role-a/H2/`) et H6 (`data/role-a/H6/`), avec des voitures sur la maquette. Le même jour, la boucle complète du jalon J3 a tourné de bout en bout pendant environ 3 minutes : la caméra compte les voitures, le Pi propose les phases par max-pressure et le STM32 commande les feux (`data/role-a/j3/dec7_j3.csv`).
 - Tournage de la vidéo de démonstration (données déposées le 10 décembre, `data/role-a/demo/`) : six séances avec le programme normal du Pi, dont deux avec l'auto de police (`demo_urgence.csv`, `demo_urgence2.csv`) et deux avec les boutons piétons (`demo_pietons.csv`, `ped_fix.csv`). Dans ces journaux, l'heure vient de l'horloge du Pi, pas de celle du STM32 ; elle est précise à environ 10 ms.
 
 H4 a été mesurée par Jessy sur le Pi seul les 21 et 22 novembre (`data/role-a/H4/`), et le test de comptage des voitures a été fait le 21 novembre.
@@ -212,6 +214,7 @@ Les essais ont utilisé trois scripts écrits par Jessy : `h7_test.py` (demandes
 - H5 (préemption) : confirmée. Les 10 demandes d'urgence sur 10 ont obtenu leur vert en environ 3,1 s, avec le jaune et le tout-rouge complets à chaque fois.
 - H6 (détection des urgences par la caméra) : confirmée en partie. 18 alertes de l'auto de police, 17 acceptées par le STM32, et le vert sur le bon axe en 3,1 s à chaque fois que la route était au rouge. Pendant le tournage de la démo, 26 autres alertes, toutes acceptées. Mais une session du 7 décembre a produit 4 alertes que nous ne pouvons pas expliquer, toutes refusées par le STM32 à cause du compteur des urgences (section 6.11).
 - H7 (préemption falsifiée ou rejouée) : confirmée. Les 30 demandes sur 30 ont reçu la décision attendue.
+- Vert minimal (hors des hypothèses de départ) : sur la carte, aucun vert de moins de 10 s pendant le tournage de la démo (section 6.10).
 - Boutons piétons (hors des hypothèses de départ) : 4 traversées pendant le tournage de la démo, chacune avec un jaune de 2 s et 7 s de tout-rouge, dont 5 s de traversée (section 6.10).
 
 ### 6.2 H1 : sûreté face aux fautes
@@ -287,13 +290,17 @@ Figure 7 : aller-retour pour chaque demande d'urgence (`docs/figures/fig-h7-alle
 
 Un premier essai a donné 20 sur 30 : les demandes valides ont été refusées avec le code 06 (mode sécurité). Le script de test envoyait seulement 5 trames normales avant chaque tour, alors que le STM32 en a besoin de 10 pour sortir du mode sécurité. Le script a été corrigé pour envoyer 15 trames, et le deuxième essai donne le résultat ci-dessus. Ce premier essai est gardé dans le journal de la séance.
 
+Un deuxième essai H7, fait pendant le tournage de la démo (`demo_h7.csv`, 3 tours), n'est pas valable. Les 3 demandes valides ont été refusées avec le code 06, parce que le STM32 était encore en mode sécurité ; nous n'en connaissons pas la cause, puisque le script corrigé envoie 15 trames normales avant chaque tour. Les demandes falsifiées et rejouées ont été refusées, la plupart avec le code 03, mais une demande rejouée a reçu le code 06 et une demande falsifiée n'a pas eu de réponse valide. Le résultat de H7 reste celui du 2 décembre (30 sur 30).
+
 ### 6.9 Comptage des voitures par la caméra
 
 La commande max-pressure décide à partir du nombre de voitures, donc nous avons vérifié le comptage avant H2. Sur 13 dispositions fixes de la maquette (de la planche vide à 5 voitures), la caméra a compté juste sur toutes les branches dans 11 dispositions. Les deux erreurs étaient des surcomptages (3 voitures comptées comme 4, et 4 voitures comptées comme 9), parce qu'une voiture était vue en plusieurs morceaux. Après avoir regroupé les morceaux, les deux dispositions ratées ont été refaites et comptées juste, ainsi qu'une nouvelle disposition (3 sur 3 après la correction). Sur l'ensemble des branches, 48 comptes sur 52 étaient exacts. Les voitures ne bougeaient pas, le test a été fait en une seule séance avec le même éclairage, et seulement 3 dispositions ont été essayées après la correction.
 
-### 6.10 Boutons piétons
+### 6.10 Vert minimal et boutons piétons
 
-Les deux boutons ont été essayés pendant deux séances du tournage de la démo (`demo_pietons.csv`, environ 6 minutes, et `ped_fix.csv`, environ 1 minute). Le Pi ne voit pas les appuis : nous retrouvons les traversées dans les phases renvoyées par le STM32, comme un tout-rouge beaucoup plus long que d'habitude.
+Le vert minimal de 10 s. Dans la boucle complète J3 du 7 décembre, certains verts étaient très courts : 1,9 s et 6,9 s pour l'axe nord-sud, 2,0 s et 4,9 s pour l'axe est-ouest. Le STM32 n'imposait pas encore de vert minimal. Le minimum de 10 s a été ajouté ensuite, et vérifié pendant le tournage de la démo (`demo_vertmax.csv`, environ 3 minutes, avec max-pressure) : les 9 verts complets durent entre 10,0 et 24,8 s, les jaunes 2,0 à 2,1 s et les tout-rouges 1,0 s. Le STM32 a accepté 1 745 trames ; les 9 autres, au démarrage, ont été refusées avec le code 06.
+
+Les boutons piétons. Les deux boutons ont été essayés pendant deux séances du tournage de la démo (`demo_pietons.csv`, environ 6 minutes, et `ped_fix.csv`, environ 1 minute). Le Pi ne voit pas les appuis : nous retrouvons les traversées dans les phases renvoyées par le STM32, comme un tout-rouge beaucoup plus long que d'habitude.
 
 Il y a eu 4 traversées, deux depuis le vert nord-sud et deux depuis le vert est-ouest. À chaque fois, le vert avant la traversée a duré au moins 10 s, le minimum, puis il y a eu un jaune de 2,0 s et un tout-rouge de 7,0 s : 1 s de dégagement, 5 s de traversée et 1 s de plus avant de rendre le vert. Après la traversée, le vert est revenu au même axe, parce que la commande de l'IA demandait encore cet axe.
 
