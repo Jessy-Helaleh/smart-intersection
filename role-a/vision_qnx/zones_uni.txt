@@ -1,0 +1,5 @@
+# Zones for the camera position at the university (Nov 25, v2: kept inside the board, away from its edges). 4 corners per approach, fractions of the image.
+N 0.364 0.219 0.494 0.219 0.511 0.083 0.398 0.083
+E 0.508 0.245 0.479 0.490 0.642 0.495 0.642 0.250
+S 0.451 0.526 0.266 0.510 0.140 0.917 0.375 0.936
+W 0.258 0.472 0.341 0.244 0.236 0.246 0.134 0.462

@@ -1,0 +1,17 @@
+{
+  "sr": 16000,
+  "duration_s": 4.0,
+  "n_mels": 64,
+  "n_fft": 1024,
+  "hop": 512,
+  "input_shape": [
+    1,
+    1,
+    64,
+    126
+  ],
+  "normalization": "x = (logmel_db - mean(logmel_db)) / norm_std",
+  "norm_std": 13.862918853759766,
+  "threshold": 0.92,
+  "output": "logit -> sigmoid = P(sir\u00e8ne)"
+}

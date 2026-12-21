@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demande sur 1 h. Axe N-S plus chargé que E-O : un contrôle adaptatif
+     devrait battre le cycle fixe, c'est ce qu'on veut montrer ensuite. -->
+<routes>
+    <vType id="car" accel="2.6" decel="4.5" length="5" minGap="2.5" maxSpeed="13.89"/>
+
+    <!-- Depuis le nord -->
+    <flow id="N_to_S" type="car" begin="0" end="3600" from="N2C" to="C2S" vehsPerHour="400" departLane="best"/>
+    <flow id="N_to_E" type="car" begin="0" end="3600" from="N2C" to="C2E" vehsPerHour="60"  departLane="best"/>
+    <flow id="N_to_W" type="car" begin="0" end="3600" from="N2C" to="C2W" vehsPerHour="60"  departLane="best"/>
+    <!-- Depuis le sud -->
+    <flow id="S_to_N" type="car" begin="0" end="3600" from="S2C" to="C2N" vehsPerHour="400" departLane="best"/>
+    <flow id="S_to_E" type="car" begin="0" end="3600" from="S2C" to="C2E" vehsPerHour="60"  departLane="best"/>
+    <flow id="S_to_W" type="car" begin="0" end="3600" from="S2C" to="C2W" vehsPerHour="60"  departLane="best"/>
+    <!-- Depuis l'est -->
+    <flow id="E_to_W" type="car" begin="0" end="3600" from="E2C" to="C2W" vehsPerHour="200" departLane="best"/>
+    <flow id="E_to_N" type="car" begin="0" end="3600" from="E2C" to="C2N" vehsPerHour="40"  departLane="best"/>
+    <flow id="E_to_S" type="car" begin="0" end="3600" from="E2C" to="C2S" vehsPerHour="40"  departLane="best"/>
+    <!-- Depuis l'ouest -->
+    <flow id="W_to_E" type="car" begin="0" end="3600" from="W2C" to="C2E" vehsPerHour="200" departLane="best"/>
+    <flow id="W_to_N" type="car" begin="0" end="3600" from="W2C" to="C2N" vehsPerHour="40"  departLane="best"/>
+    <flow id="W_to_S" type="car" begin="0" end="3600" from="W2C" to="C2S" vehsPerHour="40"  departLane="best"/>
+</routes>

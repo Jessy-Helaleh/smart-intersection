@@ -1,0 +1,5 @@
+# Zones for the final camera placement (Nov 21), starting at the crosswalk. 4 corners per approach, fractions of the image.
+N 0.431 0.199 0.577 0.241 0.639 0.101 0.506 0.069
+E 0.585 0.264 0.496 0.495 0.698 0.595 0.753 0.317
+S 0.464 0.517 0.278 0.441 0.077 0.769 0.293 0.938
+W 0.278 0.409 0.408 0.211 0.282 0.167 0.134 0.346
